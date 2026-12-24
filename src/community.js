@@ -4,16 +4,16 @@
 // fetching (only from that repository) and the day-long cache are in src-tauri/src/community.rs.
 const CM = { open: false, data: null, loading: false, error: null, q: '', tag: '', id: null, detail: {}, confirm: null, busy: null, msg: null, added: null };
 const CM_TAGS = ['news', 'weather', 'sport', 'finance', 'transport', 'space', 'calendar', 'fun', 'home', 'tech', 'other'];
-const cmBoard = document.createElement('split-flap-board');
+const cmBoard = document.createElement('rattle-board');
 cmBoard.id = 'cmBoard';
 
 const cmEntry = id => (CM.data ? CM.data.plugins.find(p => p.id === id) : null);
 const cmA = (act, v, text, title) => `<a href="#" data-act="${act}" data-v="${esc(v)}" ${title ? `title="${esc(title)}"` : ''} style="color:${RB.ACC}; text-decoration:none">${esc(text)}</a>`;
 const cmBadge = (text, bg, fg) => `<span style="font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:8px; background:${bg}; color:${fg}; white-space:nowrap">${esc(text)}</span>`;
 const cmState = p => (p.update ? cmBadge('Update available', '#fff1cc', '#8a5a00') : p.installed ? cmBadge('Installed', '#e2f3e7', '#2f8a4c') : '');
-const cmKey = p => (p.needsApp ? cmBadge(`Needs Rattleboard ${p.needsApp} or later`, '#fdecea', '#a8321f') : '') + (p.kind === 'script' ? cmBadge('Script', '#efe8fb', '#5b3a9a') : '') + (p.needsSecrets ? cmBadge('Needs a key', '#eef0f3', '#55575c') : '');
+const cmKey = p => (p.needsApp ? cmBadge(`Needs Rattleboard ${p.needsApp} or later`, '#fdecea', '#a8321f') : '') + ((p.displays || []).includes('dots') ? cmBadge(p.displays.includes('flap') ? 'Flip dots too' : 'Flip dots only', '#fdf6d3', '#6e5800') : '') + (p.kind === 'script' ? cmBadge('Script', '#efe8fb', '#5b3a9a') : '') + (p.needsSecrets ? cmBadge('Needs a key', '#eef0f3', '#55575c') : '');
 const cmBox = inner => `<div style="display:flex; flex-direction:column; border-radius:8px; background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.1); overflow:hidden">${inner}</div>`;
-const cmSizeKey = id => { const z = RB.sizeOf(S.settings); return `${id}@${z.rows}x${z.cols}`; };
+const cmSizeKey = id => { const z = RB.sizeOf(S.settings); return `${id}@${z.rows}x${z.cols}${S.settings.display}`; };
 
 function cmLoad(refresh) {
   CM.loading = true; CM.error = null; render(true);
@@ -149,7 +149,8 @@ function communityAfter() {
   if (!slot || !det || !det.preview) return;
   slot.appendChild(cmBoard);
   const s = S.settings, set = (k, v) => { if (cmBoard.getAttribute(k) !== String(v)) cmBoard.setAttribute(k, v); };
-  set('rows', det.rows); set('cols', det.cols); set('tile', srcTile(det.cols)); set('finish', s.finish); set('speed', s.speed); set('sound', 'off');
+  set('rows', det.rows); set('cols', det.cols); set('tile', srcTile(det.cols)); RB.look(cmBoard, s); set('sound', 'off');
+  cmBoard.dots = det.previewDots || null;
   set('message', JSON.stringify(det.preview));
 }
 

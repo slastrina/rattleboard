@@ -69,6 +69,18 @@ fn frame(v: &Value, dims: (usize, usize), adaptive: bool) -> Result<Frame, Strin
 }
 
 impl Sequence {
+    /// Without any pictures, for a board that doesn't know them.
+    pub fn plain(mut self) -> Sequence {
+        for f in &mut self.frames {
+            f.layout.dots = None;
+        }
+        self
+    }
+
+    pub fn has_dots(&self) -> bool {
+        self.frames.iter().any(|f| f.layout.dots.is_some())
+    }
+
     /// The protocol form, for handing the sequence to another Rattleboard.
     pub fn to_json(&self) -> Value {
         let frames: Vec<Value> = self
@@ -77,6 +89,9 @@ impl Sequence {
             .map(|f| {
                 let mut o = Map::new();
                 o.insert("characters".into(), json!(f.layout));
+                if let Some(d) = &f.layout.dots {
+                    o.insert("dots".into(), d.to_json());
+                }
                 o.insert("hold".into(), json!(f.hold));
                 if let Some(l) = &f.link {
                     o.insert("link".into(), json!(l));

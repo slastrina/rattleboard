@@ -35,6 +35,7 @@ static PAIR_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| PAIR
 const PAIR_JS: &str = include_str!("../web/pair.js");
 // The same renderer and font the desktop app uses.
 const SPLIT_FLAP: &str = include_str!("../../../src/shared/split-flap.js");
+const FLIP_DOT: &str = include_str!("../../../src/shared/flip-dot.js");
 const BASE_CSS: &str = include_str!("../../../src/shared/base.css");
 const FONT_500: &[u8] = include_bytes!("../../../src/fonts/barlow-semi-condensed-500.woff2");
 const FONT_600: &[u8] = include_bytes!("../../../src/fonts/barlow-semi-condensed-600.woff2");
@@ -75,6 +76,7 @@ pub fn routes(board: Arc<Board>) -> Router {
         .route("/pair", get(|| async { html(PAIR_PAGE.as_str()) }))
         .route("/pair.js", get(|| async { file("text/javascript; charset=utf-8", PAIR_JS.as_bytes(), SHORT) }))
         .route("/shared/split-flap.js", get(|| async { file("text/javascript; charset=utf-8", SPLIT_FLAP.as_bytes(), SHORT) }))
+        .route("/shared/flip-dot.js", get(|| async { file("text/javascript; charset=utf-8", FLIP_DOT.as_bytes(), SHORT) }))
         .route("/shared/base.css", get(|| async { file("text/css; charset=utf-8", BASE_CSS.as_bytes(), SHORT) }))
         .route("/fonts/barlow-semi-condensed-500.woff2", get(|| async { file("font/woff2", FONT_500, LONG) }))
         .route("/fonts/barlow-semi-condensed-600.woff2", get(|| async { file("font/woff2", FONT_600, LONG) }))

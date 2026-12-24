@@ -1,0 +1,320 @@
+[
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 2
+    },
+    "ok": {
+      "fps": 10.0,
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": true,
+      "sync": false,
+      "width": 2
+    }
+  },
+  {
+    "dots": {
+      "fps": 0.5,
+      "frames": [
+        "AAECCA==",
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": false,
+      "sync": true,
+      "width": 2
+    },
+    "ok": {
+      "fps": 0.5,
+      "frames": [
+        "AAECCA==",
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": false,
+      "sync": true,
+      "width": 2
+    }
+  },
+  {
+    "dots": {
+      "fps": null,
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": null,
+      "sync": null,
+      "width": 2
+    },
+    "ok": {
+      "fps": 10.0,
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": true,
+      "sync": false,
+      "width": 2
+    }
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 0
+    },
+    "error": "dots.width must be a whole number from 1 to 240"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 241
+    },
+    "error": "dots.width must be a whole number from 1 to 240"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 97,
+      "width": 2
+    },
+    "error": "dots.height must be a whole number from 1 to 96"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 3,
+      "width": 2
+    },
+    "error": "dots.frames[0] has 4 dots, not 6"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 1,
+      "width": 2
+    },
+    "error": "dots.frames[0] has more than 2 dots"
+  },
+  {
+    "dots": {
+      "frames": [],
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.frames must be a list of 1 to 120 frames"
+  },
+  {
+    "dots": {
+      "frames": "x",
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.frames must be a list of 1 to 120 frames"
+  },
+  {
+    "dots": {
+      "frames": [
+        "not base64"
+      ],
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.frames[0] isn't valid base64"
+  },
+  {
+    "dots": {
+      "frames": [
+        "CQ=="
+      ],
+      "height": 1,
+      "width": 1
+    },
+    "error": "dots.frames[0] has an unknown colour 9"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA==",
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.frames must be a list of 1 to 120 frames"
+  },
+  {
+    "dots": {
+      "fps": 16,
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.fps must be from 0.1 to 15"
+  },
+  {
+    "dots": {
+      "fps": 0.01,
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "width": 2
+    },
+    "error": "dots.fps must be from 0.1 to 15"
+  },
+  {
+    "dots": {
+      "frames": [
+        "AAECCA=="
+      ],
+      "height": 2,
+      "loop": "yes",
+      "width": 2
+    },
+    "error": "dots.loop must be true or false"
+  },
+  {
+    "dots": [],
+    "error": "dots must be an object like {\"width\", \"height\", \"frames\"}"
+  }
+]

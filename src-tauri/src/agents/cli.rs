@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn remote_key_order() {
-        let tv = SavedBoard { id: "tv1".into(), name: "Kitchen TV".into(), kind: "rattleboard".into(), host: "192.168.1.20".into(), rows: 6, cols: 22, adaptive: false };
+        let tv = SavedBoard { id: "tv1".into(), name: "Kitchen TV".into(), kind: "rattleboard".into(), host: "192.168.1.20".into(), rows: 6, cols: 22, adaptive: false, dots: false };
         let real = SavedBoard { id: "vb".into(), name: "Hall".into(), kind: "local".into(), host: "192.168.1.30:7070".into(), ..tv.clone() };
         let saved = [tv, real];
         let store = |acct: &str| if acct == "board-tv1" { "tv-key".to_string() } else { String::new() };

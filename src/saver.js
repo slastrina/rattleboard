@@ -2,7 +2,8 @@
 // saver/macos/RattleboardSaver.swift). The host calls
 // saverUpdate(view) about once a second with what the Rattleboard app on this computer is
 // showing (its local screen saver feed), or saverUpdate(null) when the app isn't running.
-// With nothing from the app, or a blank board, it shows the time and date instead.
+// With nothing from the app, or a blank board, it shows the time and date instead, on the kind
+// of board (flaps or dots, and their colour) the app showed last.
 //
 // Against burn-in (OLED screens especially): the board and its credit drift a few pixels
 // every minute, and every few minutes every flap turns over: a wave of colour sweeps the
@@ -75,6 +76,18 @@
 
   let view = null, heard = 0, seq = 0, wiping = false, lastWipe = Date.now(), shown = '';
 
+  // What the app's board is made of, kept for when the app isn't running.
+  const LOOK = 'rb-look';
+  let look = { kind: 'flap', dotColor: 'yellow', dotMulti: false, finish: 'black' };
+  try { look = { ...look, ...JSON.parse(localStorage.getItem(LOOK) || '{}') }; } catch (e) {}
+  function learn(v) {
+    if (!v.kind) return;
+    const now = { kind: v.kind === 'dots' ? 'dots' : 'flap', dotColor: v.dotColor || 'yellow', dotMulti: !!v.dotMulti, finish: v.finish === 'white' ? 'white' : 'black' };
+    if (JSON.stringify(now) === JSON.stringify(look)) return;
+    look = now;
+    try { localStorage.setItem(LOOK, JSON.stringify(now)); } catch (e) {}
+  }
+
   // The app's board when it's running and showing something, otherwise the clock.
   function current() {
     const live = view && Date.now() - heard < STALE_MS && Array.isArray(view.display)
@@ -82,28 +95,23 @@
     if (live) {
       const rows = view.rows || view.display.length, cols = view.cols || (view.display[0] || []).length;
       return { rows, cols, finish: view.finish === 'white' ? 'white' : 'black', grid: fit(view.display, rows, cols),
-        transition: view.transition || null, key: 'app:' + (view.seq || 0) };
+        dots: view.dots || null, transition: view.transition || null, key: 'app:' + (view.seq || 0) };
     }
-    return { rows: 6, cols: 22, finish: 'black', grid: clockGrid(6, 22), transition: { strategy: 'column', stepIntervalMs: 40 }, key: 'clock' };
+    return { rows: 6, cols: 22, finish: look.finish, dots: null, grid: clockGrid(6, 22), transition: { strategy: 'column', stepIntervalMs: 40 }, key: 'clock' };
   }
   const fit = (g, rows, cols) => Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (g[r] && g[r][c]) || 0));
 
   // The largest tile at which the board fits with room left over to drift in.
-  function fitTile(rows, cols) {
-    const W = innerWidth, H = innerHeight, m = Math.max(24, Math.round(Math.min(W, H) * 0.1));
-    const fits = w => {
-      const h = Math.round(w * 1.42), pad = Math.max(22, Math.round(w * 1.15));
-      return cols * w + (cols - 1) * Math.max(2, Math.round(w * 0.17)) + 2 * pad <= W - 2 * m
-        && rows * h + (rows - 1) * Math.max(3, Math.round(w * 0.3)) + 2 * pad + 40 <= H - 2 * m;
-    };
-    let lo = 3, hi = 1000;
-    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(mid)) lo = mid; else hi = mid - 1; }
-    return lo;
+  function fitTile(kind, rows, cols) {
+    const m = Math.max(24, Math.round(Math.min(innerWidth, innerHeight) * 0.1));
+    return RattleBoard.fitTile(kind, rows, cols, innerWidth - 2 * m, innerHeight - 2 * m - 40, 3);
   }
 
-  function put(b, grid, transition, replay) {
+  function put(b, grid, dots, transition, replay) {
     const set = (k, v) => { if (sfb.getAttribute(k) !== String(v)) sfb.setAttribute(k, v); };
-    set('rows', b.rows); set('cols', b.cols); set('tile', fitTile(b.rows, b.cols));
+    set('rows', b.rows); set('cols', b.cols); set('tile', fitTile(look.kind, b.rows, b.cols));
+    set('display', look.kind); set('dotcolor', look.dotColor); set('multi', look.dotMulti);
+    sfb.dots = dots;
     set('finish', b.finish); set('speed', 1); set('sound', 'off');
     set('transition', JSON.stringify(transition || null));
     if (replay) set('seq', ++seq);
@@ -113,12 +121,14 @@
     stage.classList.add('on');
   }
 
+  // The picture is compared by the board itself; here its first frame and count tell.
+  const keyOf = b => [b.key, JSON.stringify(b.grid), b.rows, b.cols, b.finish, JSON.stringify(look), b.dots ? b.dots.frames.length + b.dots.frames[0] : ''].join('|');
   function render(force) {
     if (wiping) return;
-    const b = current(), msg = JSON.stringify(b.grid), key = b.key + msg + b.rows + 'x' + b.cols + b.finish;
+    const b = current(), key = keyOf(b);
     if (!force && key === shown) return;
     shown = key;
-    put(b, b.grid, b.transition, false);
+    put(b, b.grid, b.dots, b.transition, false);
   }
 
   // Every flap turns over: a wave of colour, held a moment, then on round the drums back to
@@ -127,12 +137,12 @@
     if (wiping) return;
     wiping = true; lastWipe = Date.now();
     const b = current(), strategy = STRATEGIES[wave % STRATEGIES.length];
-    put(b, pattern(b.rows, b.cols), { strategy, stepIntervalMs: 70 }, false);
+    put(b, pattern(b.rows, b.cols), null, { strategy, stepIntervalMs: 70 }, false);
     setTimeout(() => {
       wiping = false; shown = '';
       const now = current();
-      put(now, now.grid, { strategy, stepIntervalMs: 50 }, false);
-      shown = now.key + JSON.stringify(now.grid) + now.rows + 'x' + now.cols + now.finish;
+      put(now, now.grid, now.dots, { strategy, stepIntervalMs: 50 }, false);
+      shown = keyOf(now);
     }, WIPE_HOLD_MS);
   }
 
@@ -150,6 +160,7 @@
     const was = view && Date.now() - heard < STALE_MS;
     view = v && typeof v === 'object' ? v : null;
     heard = view ? Date.now() : 0;
+    if (view) learn(view);
     render(was !== !!view);
     // The host's call still comes when the page gets no animation frames (and its timers are
     // slowed): the flaps go straight to where they're going.

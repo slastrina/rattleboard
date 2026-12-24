@@ -75,7 +75,7 @@ function render() {
       </div>
       ${focusLine()}
       <div data-act="${useLast ? 'replay' : 'show'}" style="background:${fin.frame}; padding:8px; border-radius:6px; display:flex; flex-direction:column; gap:3px; align-items:center; cursor:pointer">
-        ${RB.mini(preview, previewSize)}
+        ${RB.mini(preview, previewSize, useLast ? null : picture())}
       </div>
       ${playing()}
     </div>
@@ -83,6 +83,17 @@ function render() {
       `<div class="item" data-act="${act}"><span class="chk">${on ? '✓' : ''}</span><span>${label}</span><span class="key">${mark || key}</span></div>`).join('')}</div>`).join('')}`;
   const h = Math.ceil(menu.offsetHeight + 28);
   if (h !== lastH) { lastH = h; RB.invoke('tray_resize', { height: h }); }
+}
+
+// The picture on a board of flip dots, asked for when it changes.
+let pic = { key: null, dots: null };
+function picture() {
+  const key = (S.settings.display === 'dots' && S.dotsKey) || null;
+  if (key !== pic.key) {
+    pic = { key, dots: null };
+    if (key) RB.invoke('board_dots').then(dots => { if (pic.key === key) { pic.dots = dots; render(); } }).catch(() => {});
+  }
+  return pic.dots;
 }
 
 // "Focus on — holding pop-ups" (Settings → Behavior → While Focus is on), under the status.

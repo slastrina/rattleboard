@@ -236,7 +236,14 @@ pub async fn community_detail(app: AppHandle, id: String) -> Result<Value, Strin
             None => Ok(None),
         }
     };
-    let (readme, preview) = tokio::join!(readme, preview);
+    let show_dots = app.state::<AppState>().settings.lock().unwrap().dots();
+    // Its picture, on a flip-dot board; without one, the characters do.
+    let picture = async {
+        let u = e.preview_dots_url.as_deref().filter(|_| show_dots)?;
+        let b = community::get(c, u, b.as_deref(), rattleboard_core::dots::MAX_ENCODED + 8192).await.ok()?;
+        rattleboard_core::dots::Dots::parse(&serde_json::from_slice(&b).ok()?).ok()
+    };
+    let (readme, preview, picture) = tokio::join!(readme, preview, picture);
     let (rows, cols) = sources_ctx(&app).dims;
     let mut out = Map::new();
     match readme {
@@ -247,6 +254,7 @@ pub async fn community_detail(app: AppHandle, id: String) -> Result<Value, Strin
         Ok(p) => out.insert("preview".into(), json!(p.map(|g| community::fit(&g, rows, cols)))),
         Err(e) => out.insert("previewError".into(), json!(e)),
     };
+    out.insert("previewDots".into(), json!(picture));
     out.insert("rows".into(), json!(rows));
     out.insert("cols".into(), json!(cols));
     Ok(Value::Object(out))

@@ -1,4 +1,5 @@
-// Rattleboard's macOS screen saver. It draws the split-flap board natively, with Core
+// Rattleboard's macOS screen saver. It draws the board, split flaps or flip dots as it's set in
+// the app (and as it last was, when the app isn't running), natively, with Core
 // Animation layers, from what the Rattleboard app on this Mac is showing (its local feed,
 // http://127.0.0.1:7171/rattleboard/saver, see src-tauri/src/saver.rs), or the time and date
 // when the app isn't running.
@@ -203,6 +204,246 @@ private final class Tile {
     }
 }
 
+// MARK: - Flip dots
+
+/// What the board is made of, kept for when the app isn't running.
+private struct Look: Equatable {
+    var dots = false, color = "yellow", multi = false, finish = "black"
+
+    private static let store = ScreenSaverDefaults(forModuleWithName: "io.github.slastrina.rattleboard.saver")
+    static func kept() -> Look {
+        guard let o = store?.dictionary(forKey: "look") else { return Look() }
+        return Look(dots: o["dots"] as? Bool ?? false, color: o["color"] as? String ?? "yellow", multi: o["multi"] as? Bool ?? false, finish: o["finish"] as? String ?? "black")
+    }
+    func keep() {
+        Self.store?.set(["dots": dots, "color": color, "multi": multi, "finish": finish] as [String: Any], forKey: "look")
+        Self.store?.synchronize()
+    }
+}
+
+/// A picture for flip dots, as crates/rattleboard-core/src/dots.rs describes it.
+private struct Picture: Equatable {
+    let width: Int, height: Int, frames: [String], fps: Double, loop: Bool, sync: Bool
+
+    init?(_ v: Any?) {
+        guard let o = v as? [String: Any], let w = o["width"] as? Int, let h = o["height"] as? Int, let f = o["frames"] as? [String],
+              (1...240).contains(w), (1...96).contains(h), (1...120).contains(f.count) else { return nil }
+        width = w; height = h; frames = f
+        fps = min(15, max(0.1, (o["fps"] as? Double) ?? 10))
+        loop = (o["loop"] as? Bool) ?? true
+        sync = (o["sync"] as? Bool) ?? false
+    }
+
+    /// The frames in the middle of a W × H board; nil when it's larger than that, or damaged.
+    func onto(_ W: Int, _ H: Int, multi: Bool) -> [[UInt8]]? {
+        guard width <= W, height <= H else { return nil }
+        let ox = (W - width) / 2, oy = (H - height) / 2
+        var out: [[UInt8]] = []
+        for f in frames {
+            guard let data = Data(base64Encoded: f) else { return nil }
+            var d = [UInt8](repeating: 0, count: W * H), at = 0
+            for b in data {
+                let c = b & 15
+                guard c <= 8 else { return nil }
+                for _ in 0...Int(b >> 4) {
+                    guard at < width * height else { return nil }
+                    if c != 0 { d[(at / width + oy) * W + at % width + ox] = multi ? c : 1 }
+                    at += 1
+                }
+            }
+            guard at == width * height else { return nil }
+            out.append(d)
+        }
+        return out
+    }
+}
+
+/// The board as dots, following src/shared/flip-dot.js: every character is 6 × 8 of them.
+private final class DotPanel {
+    static let cellW = 6, cellH = 8, steps = 5
+    static let dotSeconds = 0.11, sweepSeconds = 0.42
+    private static let codes = Array(1...36) + Flaps.symbols.keys.sorted()
+    private static let font = Array("7e1111117e7f494949363e414141227f4141221c7f494949417f090909013e4149497a7f0808087f00417f41002040413f017f081422417f404040407f020c027f7f0408107f3e4141413e7f090909063e4151215e7f09192946464949493101017f01013f4040403f1f2040201f3f4038403f63140814630708700807615149454300427f400042615149462141454b311814127f1027454545393c4a49493001710905033649494936064949291e3e5149453e00005f0000324979413e147f147f14242a7f2a12001c2241000041221c00080808080808083e0808364955225014141414140056360000003636000000000700000007000700231308646200503000000060600000201008040202015109060609090600".utf8)
+    private static let glyphs: [Int: [UInt8]] = {
+        func hex(_ i: Int) -> UInt8 { UInt8(font[i] < 58 ? font[i] - 48 : font[i] - 87) }
+        return Dictionary(uniqueKeysWithValues: codes.enumerated().map { k, c in (c, (0..<5).map { hex(k * 10 + $0 * 2) << 4 | hex(k * 10 + $0 * 2 + 1) }) })
+    }()
+    private static let lit: [String: Int] = ["yellow": 0xf4d91f, "white": 0xf3f1ec, "green": 0x5fdc4a, "orange": 0xff7a1f, "red": 0xf0402f, "blue": 0x3f9bff]
+    private static let colours = [0xe23b2e, 0xf07c22, 0xf4cf2c, 0x35b45c, 0x3a7fe8, 0x9159d8, 0xf3f1ec]
+
+    /// A colour tile's dots: its colour, or on a board of one colour a texture of its own.
+    private static func chip(_ code: Int, _ x: Int, _ y: Int, _ multi: Bool) -> UInt8 {
+        if code == 70 { return 0 }
+        if code == 71 { return 1 }
+        if multi { return UInt8(code - 61) }
+        switch code {
+        case 63: return x % 3 == 1 && y % 4 == 1 ? 0 : 1
+        case 64: return (x + 2 * y) % 4 == 0 ? 0 : 1
+        case 65: return (x + y) % 2 == 0 ? 1 : 0
+        case 66: return y % 2 == 0 ? 1 : 0
+        case 67: return x % 2 == 0 ? 1 : 0
+        case 68: return (x + y) % 3 == 0 ? 1 : 0
+        default: return 1
+        }
+    }
+
+    static func cells(_ g: Grid, rows: Int, cols: Int, multi: Bool) -> [UInt8] {
+        let W = cols * cellW
+        var out = [UInt8](repeating: 0, count: W * rows * cellH)
+        for r in 0..<rows where r < g.count {
+            for c in 0..<cols where c < g[r].count {
+                let code = g[r][c], shape = glyphs[code]
+                guard shape != nil || (63...71).contains(code) else { continue }
+                for y in 0..<cellH {
+                    for x in 0..<cellW {
+                        out[(r * cellH + y) * W + c * cellW + x] = shape.map { x < 5 ? ($0[x] >> UInt8(y)) & 1 : 0 } ?? chip(code, x, y, multi)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    let layer = CALayer(), rows: Int, cols: Int, W: Int, H: Int, pitch: CGFloat
+    private let scale: CGFloat
+    private var parts: [(layer: CALayer, ctx: CGContext)] = []
+    private var sprites: [[CGImage?]] = []
+    private let panel = rgb(0x0c0c0d).cgColor
+    private var cur: [UInt8], to: [UInt8], at: [CFTimeInterval], took: [CFTimeInterval]
+    private var moving: [Int] = []
+    private var frames: [[UInt8]] = [], picture: Picture?, began: Date?, changing = false, shownFrame = -1
+
+    init(rows: Int, cols: Int, pitch: CGFloat, scale: CGFloat, color: String) {
+        self.rows = rows; self.cols = cols; self.pitch = pitch; self.scale = scale
+        W = cols * Self.cellW; H = rows * Self.cellH
+        cur = Array(repeating: 0, count: W * H); to = cur
+        at = Array(repeating: 0, count: W * H); took = Array(repeating: Self.dotSeconds, count: W * H)
+        layer.bounds = CGRect(x: 0, y: 0, width: CGFloat(W) * pitch, height: CGFloat(H) * pitch)
+        layer.backgroundColor = panel
+        let size = pitch * scale
+        for c in [0x1d1e1f, Self.lit[color] ?? 0xf4d91f] + Self.colours {
+            sprites.append((0..<Self.steps).map { Self.sprite(rgb(c), $0, size) })
+        }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        let pw = Int((CGFloat(Self.cellW) * size).rounded(.up)), ph = Int((CGFloat(Self.cellH) * size).rounded(.up))
+        for r in 0..<rows {
+            for c in 0..<cols {
+                guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                let l = CALayer()
+                l.contentsScale = scale
+                l.frame = CGRect(x: CGFloat(c * Self.cellW) * pitch, y: CGFloat((rows - 1 - r) * Self.cellH) * pitch, width: CGFloat(Self.cellW) * pitch, height: CGFloat(Self.cellH) * pitch)
+                layer.addSublayer(l)
+                parts.append((l, ctx))
+            }
+        }
+        redraw()
+    }
+
+    /// One step of a disc turning over about its diagonal, from flat on (0) to nearly edge on.
+    private static func sprite(_ color: NSColor, _ step: Int, _ size: CGFloat) -> CGImage? {
+        let px = max(1, Int(size.rounded(.up)))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let g = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        g.translateBy(x: size / 2, y: size / 2)
+        g.rotate(by: .pi / 4)
+        g.scaleBy(x: 1, y: max(0.12, cos(CGFloat(step) / CGFloat(steps) * .pi / 2)))
+        let box = CGRect(x: -size * 0.45, y: -size * 0.45, width: size * 0.9, height: size * 0.9)
+        g.setFillColor(color.cgColor)
+        g.fillEllipse(in: box)
+        g.setFillColor(NSColor(white: 0, alpha: 0.09 * CGFloat(step)).cgColor)
+        g.fillEllipse(in: box)
+        return g.makeImage()
+    }
+
+    private func dot(_ i: Int, _ color: UInt8, _ step: Int) -> Int {
+        let x = i % W, y = i / W, part = (y / Self.cellH) * cols + x / Self.cellW
+        guard part < parts.count else { return 0 }
+        let size = pitch * scale, g = parts[part].ctx
+        let box = CGRect(x: CGFloat(x % Self.cellW) * size, y: CGFloat(Self.cellH - 1 - y % Self.cellH) * size, width: size, height: size)
+        g.setFillColor(panel)
+        g.fill(box)
+        if let s = sprites[Int(color)][step] { g.draw(s, in: CGRect(origin: box.origin, size: CGSize(width: s.width, height: s.height))) }
+        return part
+    }
+
+    private func show(_ touched: Set<Int>) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for p in touched where p < parts.count { parts[p].layer.contents = parts[p].ctx.makeImage() }
+        CATransaction.commit()
+    }
+
+    private func redraw() {
+        for i in cur.indices { _ = dot(i, cur[i], 0) }
+        show(Set(parts.indices))
+    }
+
+    func put(_ grid: Grid, picture: Picture?, multi: Bool, wave: Wave, gap: Double) {
+        let drawn = picture?.onto(W, H, multi: multi)
+        self.picture = drawn == nil ? nil : picture
+        frames = drawn ?? [Self.cells(grid, rows: rows, cols: cols, multi: multi)]
+        began = nil
+        changing = true
+        let now = CACurrentMediaTime(), order = (0..<rows * cols).shuffled()
+        // One start for each cell and wave, with a little scatter for each dot
+        turn(frame(Date()), took: Self.dotSeconds) { x, y in
+            if case .classic = wave { return now + Double(x) / Double(self.W) * (Self.sweepSeconds - 0.06) + Double.random(in: 0...0.06) }
+            let r = y / Self.cellH, c = x / Self.cellW
+            return now + wave.start(r: r, c: c, cols: self.cols, gap: gap, order: order[r * self.cols + c])
+        }
+    }
+
+    private func frame(_ now: Date) -> Int {
+        guard let p = picture, frames.count > 1 else { return 0 }
+        if p.sync { return Int((now.timeIntervalSince1970 * p.fps + 1e-6).rounded(.down)) % frames.count }
+        let k = began.map { Int((now.timeIntervalSince($0) * p.fps + 1e-6).rounded(.down)) } ?? 0
+        return p.loop ? k % frames.count : min(k, frames.count - 1)
+    }
+
+    private func turn(_ k: Int, took t: Double, _ start: (Int, Int) -> CFTimeInterval) {
+        shownFrame = k
+        let next = frames[k]
+        var on = Set(moving)
+        for i in next.indices where next[i] != to[i] || (cur[i] != next[i] && !on.contains(i)) {
+            to[i] = next[i]
+            guard cur[i] != next[i] else { continue }
+            at[i] = start(i % W, i / W); took[i] = t
+            if on.insert(i).inserted { moving.append(i) }
+        }
+    }
+
+    func tick() {
+        let now = CACurrentMediaTime()
+        if !changing, frames.count > 1 {
+            let k = frame(Date())
+            if k != shownFrame { turn(k, took: min(Self.dotSeconds, 0.48 / (picture?.fps ?? 10))) { _, _ in now } }
+        }
+        guard !moving.isEmpty else {
+            if changing { changing = false; began = Date() }
+            return
+        }
+        var left: [Int] = [], touched = Set<Int>()
+        for i in moving {
+            let t = (now - at[i]) / took[i]
+            if t < 0 { left.append(i); continue }
+            if t >= 1 || cur[i] == to[i] { cur[i] = to[i]; touched.insert(dot(i, cur[i], 0)); continue }
+            left.append(i)
+            let k = t < 0.5 ? t * 2 : 2 - t * 2
+            touched.insert(dot(i, t < 0.5 ? cur[i] : to[i], min(Self.steps - 1, Int(k * Double(Self.steps)))))
+        }
+        moving = left
+        show(touched)
+    }
+
+    /// Straight to where it's going.
+    func settle() {
+        cur = to; moving = []
+        if changing { changing = false; began = Date() }
+        redraw()
+    }
+}
+
 /// How a message turns over: when each flap starts, in seconds from now.
 private enum Wave {
     case classic, column, reverseColumn, edgesToCenter, row, diagonal, random
@@ -235,7 +476,7 @@ private enum Wave {
 }
 
 private struct View {
-    let grid: Grid, rows: Int, cols: Int, finish: String, seq: Int, wave: String?
+    let grid: Grid, rows: Int, cols: Int, finish: String, seq: Int, wave: String?, picture: Picture?
 }
 
 // MARK: - The screen saver
@@ -251,6 +492,8 @@ final class RattleboardSaverView: ScreenSaverView {
 
     private let stage = CALayer(), board = CALayer(), credit = CATextLayer()
     private var tiles: [Tile] = []
+    private var panel: DotPanel?
+    private var look = Look.kept(), builtLook = Look()
     private var faces: Faces?
     private var rows = 0, cols = 0, finishName = "", builtFor = CGSize.zero
     private let stepSeconds: CFTimeInterval = 0.062
@@ -360,7 +603,7 @@ final class RattleboardSaverView: ScreenSaverView {
         guard !busy else { return }
         busy = true
         session.dataTask(with: Self.feed) { [weak self] data, response, _ in
-            var v: View?
+            var v: View?, look: Look?
             if let data, (response as? HTTPURLResponse)?.statusCode == 200,
                let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                let display = o["display"] as? [[Int]] {
@@ -368,13 +611,16 @@ final class RattleboardSaverView: ScreenSaverView {
                 let cols = (o["cols"] as? Int) ?? (display.first?.count ?? 0)
                 let wave = (o["transition"] as? [String: Any])?["strategy"] as? String
                 if (1...30).contains(rows) && (1...60).contains(cols) {
-                    v = View(grid: display, rows: rows, cols: cols, finish: (o["finish"] as? String) ?? "black", seq: (o["seq"] as? Int) ?? 0, wave: wave)
+                    v = View(grid: display, rows: rows, cols: cols, finish: (o["finish"] as? String) ?? "black", seq: (o["seq"] as? Int) ?? 0, wave: wave, picture: Picture(o["dots"]))
                 }
+                look = Look(dots: (o["kind"] as? String) == "dots", color: (o["dotColor"] as? String) ?? "yellow", multi: (o["dotMulti"] as? Bool) ?? false,
+                            finish: (o["finish"] as? String) == "white" ? "white" : "black")
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
                 self.view = v
+                if let look, look != self.look { self.look = look; look.keep() }
                 if v != nil { self.heard = Date() }
             }
         }.resume()
@@ -404,22 +650,28 @@ final class RattleboardSaverView: ScreenSaverView {
     }
 
     /// The app's board while it's running and showing something, otherwise the clock.
-    private func current() -> (grid: Grid, rows: Int, cols: Int, finish: String, key: String, wave: String?) {
+    private func current() -> (grid: Grid, rows: Int, cols: Int, finish: String, key: String, wave: String?, picture: Picture?) {
         if let v = view, Date().timeIntervalSince(heard) < 6, v.grid.contains(where: { $0.contains { $0 != 0 } }) {
             var g = blankGrid(v.rows, v.cols)
             for r in 0..<min(v.rows, v.grid.count) { for c in 0..<min(v.cols, v.grid[r].count) { g[r][c] = v.grid[r][c] } }
-            return (g, v.rows, v.cols, v.finish == "white" ? "white" : "black", "app:\(v.seq)", v.wave)
+            return (g, v.rows, v.cols, v.finish == "white" ? "white" : "black", "app:\(v.seq)", v.wave, v.picture)
         }
-        return (clockGrid(), 6, 22, "black", "clock", "column")
+        return (clockGrid(), 6, 22, look.finish, "clock", "column", nil)
+    }
+
+    /// Changes whenever what's on the board, or what it's made of, does.
+    private func signature(_ b: (grid: Grid, rows: Int, cols: Int, finish: String, key: String, wave: String?, picture: Picture?)) -> String {
+        let p = b.picture.map { "\($0.frames.count)\($0.fps)\($0.frames.first ?? "")\($0.frames.last ?? "")" } ?? ""
+        return "\(b.key)|\(b.grid)|\(b.rows)x\(b.cols)|\(b.finish)|\(look)|\(look.dots ? p : "")"
     }
 
     private func render(force: Bool) {
         guard !wiping else { return }
         let b = current()
-        let key = "\(b.key)|\(b.grid)|\(b.rows)x\(b.cols)|\(b.finish)"
+        let key = signature(b)
         guard force || key != shown else { return }
         shown = key
-        put(b.grid, rows: b.rows, cols: b.cols, finish: b.finish, wave: Wave.named(b.wave), gap: b.key == "clock" ? 0.04 : 0.12)
+        put(b.grid, picture: b.picture, rows: b.rows, cols: b.cols, finish: b.finish, wave: Wave.named(b.wave), gap: b.key == "clock" ? 0.04 : 0.12)
     }
 
     // MARK: drawing
@@ -432,7 +684,13 @@ final class RattleboardSaverView: ScreenSaverView {
         func sizes(_ w: CGFloat) -> (h: CGFloat, gx: CGFloat, gy: CGFloat, pad: CGFloat) {
             ((w * 1.42).rounded(), max(1, (w * 0.17).rounded()), max(1, (w * 0.3).rounded()), max(minPad, (w * 1.15).rounded()))
         }
+        /// Between dots, on a board of them, at a tile size
+        func pitch(_ w: CGFloat) -> CGFloat { max(0.5, (w * 1.17 / 6 * 2).rounded() / 2) }
         func fits(_ w: CGFloat) -> Bool {
+            if look.dots {
+                let p = pitch(w), pad = sizes(w).pad
+                return CGFloat(cols * DotPanel.cellW) * p + 2 * pad <= W - 2 * m && CGFloat(rows * DotPanel.cellH) * p + 2 * pad + below <= H - 2 * m
+            }
             let s = sizes(w)
             return CGFloat(cols) * w + CGFloat(cols - 1) * s.gx + 2 * s.pad <= W - 2 * m
                 && CGFloat(rows) * s.h + CGFloat(rows - 1) * s.gy + 2 * s.pad + below <= H - 2 * m
@@ -440,15 +698,15 @@ final class RattleboardSaverView: ScreenSaverView {
         var lo: CGFloat = 2, hi: CGFloat = 1000
         while lo < hi { let mid = ((lo + hi) / 2).rounded(.up); if fits(mid) { lo = mid } else { hi = mid - 1 } }
         let w = lo, s = sizes(w)
-        let bw = CGFloat(cols) * w + CGFloat(cols - 1) * s.gx + 2 * s.pad
-        let bh = CGFloat(rows) * s.h + CGFloat(rows - 1) * s.gy + 2 * s.pad
+        let bw = look.dots ? CGFloat(cols * DotPanel.cellW) * pitch(w) + 2 * s.pad : CGFloat(cols) * w + CGFloat(cols - 1) * s.gx + 2 * s.pad
+        let bh = look.dots ? CGFloat(rows * DotPanel.cellH) * pitch(w) + 2 * s.pad : CGFloat(rows) * s.h + CGFloat(rows - 1) * s.gy + 2 * s.pad
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let fs = min(18, max(9, (H / 1080 * 11).rounded())), creditH = isPreview ? 0 : fs + 14
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         board.sublayers?.forEach { $0.removeFromSuperlayer() }
-        tiles = []
+        tiles = []; panel = nil; faces = nil; builtLook = look
         stage.bounds = CGRect(x: 0, y: 0, width: bw, height: bh + creditH)
         stage.position = CGPoint(x: W / 2, y: H / 2)
         board.frame = CGRect(x: 0, y: creditH, width: bw, height: bh)
@@ -461,6 +719,16 @@ final class RattleboardSaverView: ScreenSaverView {
         credit.contentsScale = scale
         credit.frame = CGRect(x: 0, y: 0, width: bw, height: fs + 4)
         credit.isHidden = isPreview
+        if look.dots {
+            let p = DotPanel(rows: rows, cols: cols, pitch: pitch(w), scale: scale, color: look.color)
+            p.layer.position = CGPoint(x: bw / 2, y: bh / 2)
+            board.addSublayer(p.layer)
+            panel = p
+            CATransaction.commit()
+            self.rows = rows; self.cols = cols; finishName = finish; builtFor = bounds.size
+            log.info("dots \(rows, privacy: .public)x\(cols, privacy: .public) preview=\(self.isPreview, privacy: .public)")
+            return
+        }
         let faces = Faces(w: w, h: s.h, scale: scale, finish: f)
         self.faces = faces
         for r in 0..<rows {
@@ -479,9 +747,14 @@ final class RattleboardSaverView: ScreenSaverView {
         log.info("board \(rows, privacy: .public)x\(cols, privacy: .public) tile=\(Int(w), privacy: .public) preview=\(self.isPreview, privacy: .public)")
     }
 
-    private func put(_ grid: Grid, rows: Int, cols: Int, finish: String, wave: Wave, gap: Double) {
-        if rows != self.rows || cols != self.cols || finish != finishName || tiles.isEmpty || bounds.size != builtFor {
+    private func put(_ grid: Grid, picture: Picture?, rows: Int, cols: Int, finish: String, wave: Wave, gap: Double) {
+        if rows != self.rows || cols != self.cols || finish != finishName || (tiles.isEmpty && panel == nil) || look != builtLook || bounds.size != builtFor {
             build(rows: rows, cols: cols, finish: finish)
+        }
+        if let panel {
+            panel.put(grid, picture: picture, multi: look.multi, wave: wave, gap: gap)
+            if isPreview { panel.settle() }
+            return
         }
         guard let faces else { return }
         let now = CACurrentMediaTime()
@@ -505,6 +778,11 @@ final class RattleboardSaverView: ScreenSaverView {
 
     /// Each flap that's due turns one step; the host calls this 30 times a second.
     private func tick() {
+        if let panel {
+            panel.tick()
+            if isPreview { panel.settle() }
+            return
+        }
         guard moving, let faces else { return }
         let now = CACurrentMediaTime()
         var active = false
@@ -566,13 +844,13 @@ final class RattleboardSaverView: ScreenSaverView {
         waveIndex += 1
         let g = (0..<b.rows).map { r in (0..<b.cols).map { c in p(r, c, b.rows, b.cols) } }
         log.info("wave")
-        put(g, rows: b.rows, cols: b.cols, finish: b.finish, wave: wave, gap: 0.07)
+        put(g, picture: nil, rows: b.rows, cols: b.cols, finish: b.finish, wave: wave, gap: 0.07)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
             guard let self else { return }
             self.wiping = false
             let now = self.current()
-            self.shown = "\(now.key)|\(now.grid)|\(now.rows)x\(now.cols)|\(now.finish)"
-            self.put(now.grid, rows: now.rows, cols: now.cols, finish: now.finish, wave: wave, gap: 0.05)
+            self.shown = self.signature(now)
+            self.put(now.grid, picture: now.picture, rows: now.rows, cols: now.cols, finish: now.finish, wave: wave, gap: 0.05)
         }
     }
 }

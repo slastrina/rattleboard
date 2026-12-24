@@ -1,0 +1,56 @@
+{
+  "about": "ctx.clip draws each frame on a canvas of its own; a frame may be a canvas the function returns.",
+  "expect": {
+    "output": {
+      "align": null,
+      "color": null,
+      "dwell": null,
+      "id": null,
+      "link": null,
+      "pages": [
+        {
+          "characters": [
+            [
+              1,
+              2,
+              3
+            ]
+          ],
+          "dots": {
+            "fps": 2.5,
+            "frames": [
+              "8fHx8fHx",
+              "ACFwASABQAIAASABYAEgAWBBYAEgAWABIAHwIA==",
+              "ACFwASABYAEgAUACAAEgAWBBYAEgAWABIAHwIA=="
+            ],
+            "height": 8,
+            "loop": false,
+            "sync": true,
+            "width": 12
+          }
+        }
+      ],
+      "priority": "ambient",
+      "type": "card"
+    }
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-clip",
+  "script": "export default (ctx) => {\n  const back = ctx.canvas(12, 8).text('A', 0, 0);\n  const clip = ctx.clip(3, { width: 12, height: 8, fps: 2.5, loop: false, sync: true }, (c, i) => (i ? back.copy().set(10, i, 'red') : void c.rect(0, 0, 12, 8)));\n  return { characters: [[1, 2, 3]], dots: clip };\n}"
+}

@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn summary() {
-        let g = |c: u8| vec![vec![c; 3]];
+        let g = |c: u8| Grid::from(vec![vec![c; 3]]);
         let mut h = Held::default();
         assert_eq!(h.take(), None, "nothing held, no summary");
         h.note(g(1), None);

@@ -28,8 +28,8 @@ const RB = {
   targetName(S, t) { const x = RB.targets(S).find(x => x[0] === t); return x ? x[1].replace(/ \(group\)$/, '') : 'this board'; },
   // The boards a target stands for, with their sizes, mirroring send.rs.
   destinations(S, t) {
-    const here = { id: 'this', name: 'This board', ...RB.sizeOf(S.settings), adaptive: S.settings.adaptive };
-    const one = id => (id === 'this' ? here : (b => b && { id: b.id, name: b.name, rows: b.rows, cols: b.cols, adaptive: !!b.adaptive, kind: b.kind })(S.boards.find(b => b.id === id)));
+    const here = { id: 'this', name: 'This board', ...RB.sizeOf(S.settings), adaptive: S.settings.adaptive, dots: S.settings.display === 'dots' };
+    const one = id => (id === 'this' ? here : (b => b && { id: b.id, name: b.name, rows: b.rows, cols: b.cols, adaptive: !!b.adaptive, dots: !!b.dots, kind: b.kind })(S.boards.find(b => b.id === id)));
     const ids = t === 'all' ? ['this', ...S.boards.map(b => b.id)]
       : t.startsWith('group:') ? ((S.groups || []).find(g => 'group:' + g.id === t) || { members: [] }).members : [t];
     return [...new Set(ids)].map(one).filter(Boolean);
@@ -75,9 +75,29 @@ const RB = {
   },
   mask(k) { return k ? '•'.repeat(8) + k.slice(-4) : 'not set'; },
 
+  // Gives a <rattle-board> the look set in Settings → Display: flaps or dots, and their colours.
+  look(el, s) {
+    const set = (k, v) => { if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
+    set('display', s.display || 'flap'); set('dotcolor', s.dotColor || 'yellow'); set('multi', !!s.dotMulti);
+    set('finish', s.finish); set('speed', s.speed);
+  },
+  // A board of dots as an <img> of `width` CSS pixels at most (for previews drawn as HTML).
+  _stills: new Map(),
+  still(grid, s, { rows, cols }, width, dots) {
+    const p = Math.max(1, Math.floor(width / (cols * 6) * 2) / 2), key = JSON.stringify([grid, rows, cols, p, s.finish, s.dotColor, s.dotMulti, dots ? dots.frames[0] + dots.frames.length : 0]);
+    let url = RB._stills.get(key);
+    if (!url) {
+      url = RattleBoard.still(grid, { rows, cols, color: s.dotColor, multi: !!s.dotMulti, finish: s.finish, pitch: p * 2, dots }).toDataURL();
+      if (RB._stills.size > 200) RB._stills.clear();
+      RB._stills.set(key, url);
+    }
+    return `<img src="${url}" alt="" draggable="false" style="display:block; width:${cols * 6 * p}px; height:${rows * 8 * p}px">`;
+  },
+
   // The small read-only board used in the tray menu and setup ("mini" in the design).
-  mini(grid, S) {
+  mini(grid, S, dots) {
     const s = S.settings, d = RB.dims(S), fin = RB.fin(s.finish);
+    if (s.display === 'dots') return RB.still(RB.fit(grid, d), s, d, 262, dots);
     // Tiles fill the popover's width, whatever the board's shape.
     const w = Math.max(4, Math.min(15, Math.floor((262 - (d.cols - 1) * 2) / d.cols))), h = Math.round(w * 1.32), f = (w * 0.85).toFixed(1) + 'px';
     const bg = c => (c >= 63 ? (c === 71 ? fin.ink : RB.HEX[c]) : fin.tile);

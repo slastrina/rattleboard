@@ -1,0 +1,26 @@
+{
+  "about": "At most 120 frames.",
+  "expect": {
+    "error": "exception",
+    "message": "The script failed: clip: 1 to 120 frames"
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-too-many-frames",
+  "script": "export default (ctx) => ({ text: 'A', dots: ctx.clip(121, () => {}) })"
+}

@@ -1,0 +1,26 @@
+{
+  "about": "dots need text or characters beside them, for boards of flaps.",
+  "expect": {
+    "error": "result",
+    "message": "The script's result isn't valid: Return text, characters, pages or items"
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-only",
+  "script": "export default (ctx) => ({ dots: ctx.canvas(2, 2) })"
+}

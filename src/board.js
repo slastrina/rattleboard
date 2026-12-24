@@ -1,4 +1,4 @@
-// The floating split-flap replica. Visibility, the hide countdown and dragging live here;
+// The floating replica of the board. Visibility, the hide countdown and dragging live here;
 // the backend decides *when* to present it and owns window placement. In full screen the
 // window covers a display, and the board is fitted into it here.
 const stage = document.getElementById('stage');
@@ -27,17 +27,10 @@ const stays = () => floating() || full();
 const MIN_SCALE = 0.4, MAX_SCALE = 3;
 
 // Full screen: the largest tile at which the whole board, frame included, fits the display
-// with a comfortable margin. The sizes follow split-flap.js's _style.
+// with a comfortable margin.
 function fitTile(rows, cols) {
-  const W = innerWidth, H = innerHeight, m = Math.max(24, Math.round(Math.min(W, H) * 0.06));
-  const fits = w => {
-    const h = Math.round(w * 1.42), pad = Math.max(22, Math.round(w * 1.15));
-    return cols * w + (cols - 1) * Math.max(2, Math.round(w * 0.17)) + 2 * pad <= W - 2 * m
-      && rows * h + (rows - 1) * Math.max(3, Math.round(w * 0.3)) + 2 * pad <= H - 2 * m;
-  };
-  let lo = 5, hi = 1000;
-  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(mid)) lo = mid; else hi = mid - 1; }
-  return lo;
+  const m = Math.max(24, Math.round(Math.min(innerWidth, innerHeight) * 0.06));
+  return RattleBoard.fitTile(S.settings.display, rows, cols, innerWidth - 2 * m, innerHeight - 2 * m, 5);
 }
 
 function tileSize(s, rows, cols) {
@@ -53,11 +46,24 @@ function gripCorner(s) {
   return { tl: 'br', tr: 'bl', bl: 'tr', br: 'tl' }[s.position] || 'tl';
 }
 
+// The picture that goes with the message, on a board of flip dots: only its key comes with the
+// state, which goes to every window, and often.
+let pic = { key: null, dots: null }, asking = null;
+const dotsKey = () => (S.settings.display === 'dots' && S.dotsKey) || null;
+const dotsReady = () => pic.key === dotsKey() || ((pic = dotsKey() ? pic : { key: null, dots: null }), !dotsKey());
+function fetchDots() {
+  const key = dotsKey();
+  if (asking === key) return;
+  asking = key;
+  RB.invoke('board_dots').catch(() => null).then(dots => { asking = null; pic = { key, dots }; render(); });
+}
+
 function render() {
   if (!S) return;
   const s = S.settings, { rows, cols } = RB.dims(S), tile = tileSize(s, rows, cols), blk = s.finish !== 'white';
   const pad = Math.max(22, Math.round(tile * 1.15));
   const set = (k, v) => { if (sfb.getAttribute(k) !== String(v)) sfb.setAttribute(k, v); };
+  set('display', s.display || 'flap'); set('dotcolor', s.dotColor || 'yellow'); set('multi', !!s.dotMulti);
   set('tile', tile); set('speed', s.speed); set('finish', s.finish);
   // A Focus may silence the flaps (Settings → Behavior → While Focus is on).
   const flapSound = s.soundStyle === 'departure' ? 'departure' : 'on';
@@ -70,9 +76,13 @@ function render() {
     shownGeom = geom; fitting = true;
     set('rows', rows); set('cols', cols);
     requestAnimationFrame(() => measure().then(() => { fitting = false; render(); }));
+  } else if (!fitting && !dotsReady()) {
+    // Its picture first, so the characters it stands in for never show.
+    fetchDots();
   } else if (!fitting) {
     shownGeom = geom;
     set('rows', rows); set('cols', cols);
+    sfb.dots = pic.dots;
     set('seq', S.seq); set('message', JSON.stringify(RB.fit(S.display, RB.dims(S))));
   }
 

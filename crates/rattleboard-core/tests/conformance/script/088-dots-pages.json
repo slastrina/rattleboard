@@ -1,0 +1,51 @@
+{
+  "about": "Each page may have its own dots; a page without any shows its characters.",
+  "expect": {
+    "output": {
+      "align": null,
+      "color": null,
+      "dwell": null,
+      "id": null,
+      "link": null,
+      "pages": [
+        {
+          "dots": {
+            "fps": 10.0,
+            "frames": [
+              "ASA="
+            ],
+            "height": 2,
+            "loop": true,
+            "sync": false,
+            "width": 2
+          },
+          "text": "ONE"
+        },
+        {
+          "text": "TWO"
+        }
+      ],
+      "priority": "ambient",
+      "type": "card"
+    }
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-pages",
+  "script": "export default (ctx) => ({ pages: [{ text: 'ONE', dots: ctx.canvas(2, 2).set(0, 0) }, 'TWO'] })"
+}

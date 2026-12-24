@@ -18,9 +18,11 @@
 //! folder define both.
 
 use crate::plugins::{self, Item};
+use crate::dots::Dots;
 use crate::vestaboard::Grid;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const PRELUDE: &str = include_str!("script_prelude.js");
@@ -37,7 +39,7 @@ pub const MAX_HEADERS: usize = 20;
 pub const MAX_STORE: usize = 16 * 1024;
 pub const MAX_LOG_LINES: usize = 50;
 pub const MAX_LOG_LINE: usize = 200;
-pub const MAX_RESULT: usize = 256 * 1024;
+pub const MAX_RESULT: usize = 640 * 1024;
 pub const MAX_HOSTS: usize = 20;
 pub const MAX_TEXT: usize = 4000;
 pub const MAX_PAGES: usize = 6;
@@ -154,6 +156,8 @@ pub struct Input {
     pub utc_offset: i64,
     pub rows: usize,
     pub cols: usize,
+    /// The board shows flip dots: `ctx.board.dots` is its size in dots
+    pub dots: bool,
     pub name: String,
     pub settings: Map<String, Value>,
     pub declared: Vec<String>,
@@ -169,7 +173,7 @@ impl Input {
         set.sort();
         json!({
             "now": self.now, "local": self.local, "utcOffset": self.utc_offset,
-            "board": {"rows": self.rows, "cols": self.cols}, "name": self.name,
+            "board": {"rows": self.rows, "cols": self.cols, "dots": self.dots}, "name": self.name,
             "settings": self.settings, "secrets": self.declared, "secretsSet": set, "store": self.store,
         })
     }
@@ -255,6 +259,48 @@ impl RunError {
 pub enum Page {
     Text(String),
     Grid(Grid),
+    /// A page with a picture for flip-dot boards
+    Dots(Box<Page>, Arc<Dots>),
+}
+
+impl Page {
+    fn text(&self) -> Option<&String> {
+        match self {
+            Page::Text(t) => Some(t),
+            Page::Grid(_) => None,
+            Page::Dots(p, _) => p.text(),
+        }
+    }
+
+    /// With the picture that came beside it, if any.
+    fn and_dots(self, o: &Map<String, Value>, what: &str) -> Result<Page, String> {
+        match o.get("dots") {
+            None | Some(Value::Null) => Ok(self),
+            Some(d) => Ok(Page::Dots(Box::new(self), Arc::new(Dots::parse(d).map_err(|e| format!("{what}{e}"))?))),
+        }
+    }
+
+    fn face(&self, left: bool, chip: Option<u8>, overflow: usize) -> crate::cards::Face {
+        use crate::cards::{Face, Picture};
+        match self {
+            Page::Text(t) => Face::Text { text: plugins::plain(t), left, chip, pages: overflow.clamp(1, 3) },
+            Page::Grid(g) => Face::Grid { grid: g.clone() },
+            // One picture stands for the whole text, so the text keeps to one page.
+            Page::Dots(p, d) => Face::Dotted { base: Box::new(p.face(left, chip, 1)), picture: Picture::Fixed(d.clone()) },
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        match self {
+            Page::Text(t) => json!({"text": t}),
+            Page::Grid(g) => json!({"characters": g}),
+            Page::Dots(p, d) => {
+                let mut v = p.to_json();
+                v["dots"] = d.to_json();
+                v
+            }
+        }
+    }
 }
 
 /// A script's card, as it returned it (checked).
@@ -327,12 +373,13 @@ fn page_of(v: &Value, what: &str) -> Result<Page, String> {
         Value::Object(o) => {
             let text = o.get("text").filter(|t| !t.is_null());
             let chars = o.get("characters").filter(|t| !t.is_null());
-            match (text, chars) {
+            let page = match (text, chars) {
                 (Some(t), None) => Ok(Page::Text(text_of(t, &format!("{what}.text"))?)),
                 (None, Some(c)) => crate::vestaboard::posted_grid(c).map(Page::Grid).map_err(|e| format!("{what}.characters: {e}")),
                 (Some(_), Some(_)) => Err(format!("{what}: use text or characters, not both")),
                 (None, None) => Err(format!("{what} needs text or characters")),
-            }
+            };
+            page?.and_dots(o, &format!("{what}."))
         }
         _ => Err(format!("{what} must be text or {{\"text\": ...}} or {{\"characters\": [[...]]}}")),
     }
@@ -405,6 +452,11 @@ pub fn validate(v: &Value) -> Result<Output, String> {
         (None, None, None) => return Err("Return text, characters, pages or items".into()),
         _ => return Err("Use only one of text, characters and pages".into()),
     };
+    let pages = match present("dots") {
+        None => pages,
+        Some(_) if present("pages").is_some() => return Err("With pages, put each page's dots in the page".into()),
+        Some(_) => pages.into_iter().map(|p| p.and_dots(o, "")).collect::<Result<_, _>>()?,
+    };
     if pages.iter().all(|p| matches!(p, Page::Text(t) if t.trim().is_empty())) {
         return Ok(Output::None);
     }
@@ -454,10 +506,7 @@ impl Card {
         let mut faces: Vec<Face> = self
             .pages
             .iter()
-            .map(|p| match p {
-                Page::Text(t) => Face::Text { text: plugins::plain(t), left, chip, pages: overflow.clamp(1, 3) },
-                Page::Grid(g) => Face::Grid { grid: g.clone() },
-            })
+            .map(|p| p.face(left, chip, overflow))
             .collect();
         if faces.len() == 1 {
             faces.remove(0)
@@ -479,7 +528,7 @@ impl Output {
             Output::None => json!({"type": "none"}),
             Output::Card(c) => json!({
                 "type": "card",
-                "pages": c.pages.iter().map(|p| match p { Page::Text(t) => json!({"text": t}), Page::Grid(g) => json!({"characters": g}) }).collect::<Vec<_>>(),
+                "pages": c.pages.iter().map(Page::to_json).collect::<Vec<_>>(),
                 "color": color(&c.color),
                 "align": c.left.map(|l| if l { "left" } else { "center" }),
                 "link": c.link, "priority": if c.alert { "alert" } else { "ambient" }, "id": c.id, "dwell": c.dwell,
@@ -498,7 +547,7 @@ impl Output {
         match self {
             Output::None => plugins::Data { items: vec![], single: true },
             Output::Card(c) => {
-                let title = c.pages.iter().find_map(|p| match p { Page::Text(t) => Some(t.clone()), _ => None }).unwrap_or_default();
+                let title = c.pages.iter().find_map(Page::text).cloned().unwrap_or_default();
                 let key = match &c.id {
                     Some(id) => plugins::hash(&[id]),
                     None => plugins::hash(&[&format!("{:?}", c.pages)]),
@@ -1026,7 +1075,7 @@ mod engine {
             if !out.is_empty() {
                 let v: Value = serde_json::from_str(&out).map_err(|_| RunError::new("result", "The result isn't plain data (JSON)"))?;
                 if out.len() > MAX_RESULT {
-                    return Err(RunError::new("result", "The result is larger than 256 KB"));
+                    return Err(RunError::new("result", "The result is larger than 640 KB"));
                 }
                 if let Some(e) = v.get("error") {
                     let msg = e["message"].as_str().unwrap_or("").to_string();

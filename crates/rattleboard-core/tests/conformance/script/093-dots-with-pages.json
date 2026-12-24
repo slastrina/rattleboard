@@ -1,0 +1,26 @@
+{
+  "about": "With pages, the dots go in each page.",
+  "expect": {
+    "error": "result",
+    "message": "The script's result isn't valid: With pages, put each page's dots in the page"
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-with-pages",
+  "script": "export default (ctx) => ({ pages: ['A'], dots: ctx.canvas(2, 2) })"
+}

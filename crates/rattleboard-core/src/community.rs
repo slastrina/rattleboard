@@ -96,6 +96,9 @@ pub struct Entry {
     pub manifest_url: String,
     pub readme_url: Option<String>,
     pub preview_url: Option<String>,
+    /// What it's drawn for ("flap", "dots"), and a sample of its picture for flip dots
+    pub displays: Vec<String>,
+    pub preview_dots_url: Option<String>,
     pub folder_url: Option<String>,
     pub updated: String,
 }
@@ -135,7 +138,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
         }
         let Some(m) = allowed(&e.manifest_url) else { continue };
         e.manifest_url = m;
-        for u in [&mut e.readme_url, &mut e.preview_url, &mut e.folder_url] {
+        for u in [&mut e.readme_url, &mut e.preview_url, &mut e.preview_dots_url, &mut e.folder_url] {
             *u = u.as_deref().and_then(allowed);
         }
         e.min_app_version = e.min_app_version.map(|v| clip(&v, 40)).filter(|v| !v.is_empty());
@@ -144,6 +147,8 @@ pub fn parse_index(bytes: &[u8]) -> Result<Index, String> {
         e.name = clip(&e.name, 60);
         e.summary = clip(&e.summary, 200);
         e.tags = e.tags.iter().map(|t| clip(t, 20)).filter(|t| !t.is_empty()).take(10).collect();
+        e.displays.retain(|d| d == "flap" || d == "dots");
+        e.displays.truncate(2);
         e.hosts.truncate(20);
         e.settings.truncate(40);
         e.secrets.truncate(20);
@@ -467,7 +472,7 @@ pub fn fit(g: &Grid, rows: usize, cols: usize) -> Grid {
             None => lines.truncate(rows),
         }
     }
-    let mut out = vec![vec![0u8; cols]; rows];
+    let mut out = Grid::from(vec![vec![0u8; cols]; rows]);
     let top = (rows - lines.len()) / 2;
     for (i, l) in lines.iter().enumerate() {
         let l = &l[..l.len().min(cols)];

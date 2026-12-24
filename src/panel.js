@@ -220,6 +220,17 @@ function focusRows() {
       <div style="display:flex; align-items:center; gap:10px">${tog(!!s.focusFullscreen, 'focusFullscreen')}<span class="hint">A full-screen board ignores ${mac ? 'Focus' : 'Do Not Disturb'} unless this is on</span></div>`}`;
 }
 
+// Flip dots: the lit side's colour, and whether colours show as themselves.
+function dotRows() {
+  const s = S.settings;
+  if (s.display !== 'dots') return '';
+  const names = { yellow: 'Yellow', white: 'White', green: 'Green', orange: 'Orange', red: 'Red', blue: 'Blue' };
+  return `<div class="lbl">Dots</div>
+      <div style="display:flex; gap:8px">${Object.keys(names).map(c => `<button data-act="dotColor" data-v="${c}" title="${names[c]}" aria-label="${names[c]}" aria-pressed="${s.dotColor === c}" style="width:24px; height:24px; border-radius:50%; border:3px solid #17181a; cursor:pointer; background:${RattleBoard.LIT[c]}; box-shadow:0 0 0 2px ${s.dotColor === c ? RB.ACC : 'transparent'}"></button>`).join('')}</div>
+      <div class="lbl">Many colours</div>
+      <div style="display:flex; align-items:center; gap:10px">${tog(!!s.dotMulti, 'dotMulti')}<span class="hint">${s.dotMulti ? 'Colour tiles and pictures show in their own colours' : 'Every dot is one colour; colour tiles show as patterns'}</span></div>`;
+}
+
 function viewSettings() {
   const s = S.settings;
   let body = '';
@@ -227,7 +238,11 @@ function viewSettings() {
     body = `<div class="grid">
       <div class="lbl">Name</div>${nameField()}
       ${boardSizeRows()}
-      <div class="lbl">Finish</div>${seg([['black', 'Black'], ['white', 'White']], s.finish, 'finish')}
+      <div class="lbl">Board</div>
+      <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-start">${seg([['flap', 'Split flaps'], ['dots', 'Flip dots']], s.display || 'flap', 'display')}
+        <span class="hint">${s.display === 'dots' ? 'Letters are made of dots, and sources and plugins that draw pictures show them, moving ones too.' : 'Flip dots can show pictures and animation as well as letters.'}</span></div>
+      ${dotRows()}
+      <div class="lbl">${s.display === 'dots' ? 'Frame' : 'Finish'}</div>${seg([['black', 'Black'], ['white', 'White']], s.finish, 'finish')}
       ${placementRows()}
       ${sizeRow()}
       ${saverRows()}
@@ -245,9 +260,9 @@ function viewSettings() {
       ${focusRows()}
       <div class="lbl">Flip speed</div>
       <div style="display:flex; align-items:center; gap:10px">${range(0.5, 2, 0.1, s.speed, 'speed')}<span id="speedLabel" style="font-variant-numeric:tabular-nums">${speedLabel(s.speed)}</span></div>
-      <div class="lbl">Flap sound</div>
-      <div style="display:flex; align-items:center; gap:10px">${tog(s.sound, 'sound')}<span class="hint">Mechanical clatter while flaps turn</span></div>
-      ${s.sound ? `<div class="lbl">Sound style</div>${seg([['classic', 'Classic'], ['departure', 'Departure board']], s.soundStyle || 'classic', 'soundStyle')}` : ''}
+      <div class="lbl">${s.display === 'dots' ? 'Dot' : 'Flap'} sound</div>
+      <div style="display:flex; align-items:center; gap:10px">${tog(s.sound, 'sound')}<span class="hint">${s.display === 'dots' ? 'A dry patter while a message turns over (animations are silent)' : 'Mechanical clatter while flaps turn'}</span></div>
+      ${s.sound && s.display !== 'dots' ? `<div class="lbl">Sound style</div>${seg([['classic', 'Classic'], ['departure', 'Departure board']], s.soundStyle || 'classic', 'soundStyle')}` : ''}
       <div class="lbl">Start at login</div>
       <div style="display:flex; align-items:center; gap:10px">${tog(s.launchLogin, 'launchLogin')}<span class="hint">Start Rattleboard when I log in</span></div>
       <div class="lbl">Updates</div>
@@ -681,6 +696,7 @@ function viewUpdate() {
 
 // A small picture of a grid, at its own size.
 function thumb(g, cw) {
+  if (S.settings.display === 'dots') return `<div style="background:${RB.fin(S.settings.finish).frame}; padding:5px; border-radius:4px; flex:none">${RB.still(g, S.settings, { rows: g.length, cols: (g[0] || []).length || 22 }, 132)}</div>`;
   const fin = RB.fin(S.settings.finish), w = cw || Math.max(3, Math.min(7, Math.floor(112 / ((g[0] || []).length || 22)))), h = Math.round(w * 1.4);
   return `<div style="background:${fin.frame}; padding:5px; border-radius:4px; display:flex; flex-direction:column; gap:1px; flex:none">${g.map(r => `<div style="display:flex; gap:1px">${r.map(c => `<div style="width:${w}px; height:${h}px; border-radius:.5px; background:${c >= 63 ? (c === 71 ? fin.ink : RB.HEX[c]) : c ? fin.dim : fin.tile}"></div>`).join('')}</div>`).join('')}</div>`;
 }
@@ -1043,6 +1059,8 @@ RB.delegate(root, 'click', {
   model: el => save({ model: el.dataset.v }),
   adaptive: el => save({ adaptive: el.dataset.v === 'auto' }),
   finish: el => save({ finish: el.dataset.v }),
+  display: el => { save({ display: el.dataset.v }); RB.invoke('show_board'); },
+  dotColor: el => save({ dotColor: el.dataset.v }),
   saverInstall: () => saverDo('saver_install'),
   saverRemove: () => saverDo('saver_uninstall'),
   saverOpen: () => RB.invoke('saver_open_settings'),
@@ -1108,6 +1126,7 @@ RB.delegate(root, 'click', {
   focusCalls: () => save({ focusCalls: S.settings.focusCalls === false }),
   focusAccess: (el, e) => { e.preventDefault(); RB.invoke('focus_request_access'); },
   launchLogin: () => save({ launchLogin: !S.settings.launchLogin }),
+  dotMulti: () => save({ dotMulti: !S.settings.dotMulti }),
   updateCheck: () => save({ updateCheck: !S.settings.updateCheck }),
   pluginUpdateCheck: () => save({ pluginUpdateCheck: S.settings.pluginUpdateCheck === false }),
   checkUpdates,

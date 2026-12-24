@@ -71,13 +71,15 @@ async fn main() {
     let now_arg = arg(&args, "--now");
     let now = now_arg.map(|t| chrono::DateTime::parse_from_rfc3339(&t).expect("--now").timestamp_millis()).unwrap_or_else(rattleboard_core::now_ms);
     let local = rattleboard_core::plugins::local_of(now);
+    // --dots: as a flip-dot board shows it, drawn below the characters it falls back to.
+    let dots = args.iter().any(|a| a == "--dots");
     for (rows, cols, name) in [(6, 22, "Standard"), (3, 15, "Compact"), (8, 30, "Large")] {
         // A script is run for each size, as each board would run it (ctx.board).
-        if manifest["kind"] == "script" && !run_script(&e, &inst, &manifest, settings.as_ref(), &secrets, arg(&args, "--mock"), now, local, (rows, cols)).await {
+        if manifest["kind"] == "script" && !run_script(&e, &inst, &manifest, settings.as_ref(), &secrets, arg(&args, "--mock"), now, local, (rows, cols), dots).await {
             let _ = std::fs::remove_dir_all(&tmp);
             std::process::exit(1);
         }
-        let ctx = Ctx { now, local, paused: None, dims: (rows, cols) };
+        let ctx = Ctx { now, local, paused: None, dims: (rows, cols), dots };
         let (pages, reason) = e.preview(&inst, &ctx, false, false).await.expect("preview");
         println!("{name} {rows}x{cols} ({reason}):");
         for (n, g) in pages.iter().enumerate() {
@@ -87,12 +89,25 @@ async fn main() {
             for l in ascii(g) {
                 println!("  |{l}|");
             }
+            if let Some(d) = &g.dots {
+                println!("  {}x{} dots, {} frames at {} a second{}{}, {} KB", d.width, d.height, d.frames.len(), d.fps, if d.looping { ", looping" } else { "" }, if d.sync { ", by the clock" } else { "" }, d.frames.iter().map(String::len).sum::<usize>() / 1024);
+                let shown = arg(&args, "--frame").and_then(|f| f.parse().ok()).unwrap_or(0usize).min(d.frames.len() - 1);
+                for row in rattleboard_core::dots::decode(&d.frames[shown], d.width * d.height).unwrap().chunks(d.width) {
+                    println!("  |{}|", row.iter().map(|&c| b" #ROYGBVW"[c as usize] as char).collect::<String>());
+                }
+            }
         }
         if let (Some(out), 6) = (arg(&args, "--preview"), rows) {
             let g = &pages[0];
             let lines: Vec<String> = g.iter().map(|r| format!("    {}", serde_json::to_string(r).unwrap())).collect();
             std::fs::write(&out, format!("{{\n  \"rows\": {},\n  \"cols\": {},\n  \"characters\": [\n{}\n  ]\n}}\n", g.len(), g[0].len(), lines.join(",\n"))).unwrap();
             println!("  wrote {out}");
+            // With --dots, its picture goes beside it, for the catalog.
+            if let Some(d) = &g.dots {
+                let out = std::path::Path::new(&out).with_file_name("preview-dots.json");
+                std::fs::write(&out, serde_json::to_string(d).unwrap() + "\n").unwrap();
+                println!("  wrote {}", out.display());
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
@@ -101,7 +116,7 @@ async fn main() {
 /// Runs a script plugin once at a board size (for real, or against --mock answers), prints its
 /// log and timing, and hands the engine its result so the preview shows it.
 #[allow(clippy::too_many_arguments)]
-async fn run_script(e: &Engine, inst: &str, manifest: &Value, settings: Option<&Value>, secrets: &serde_json::Map<String, Value>, mock: Option<String>, now: i64, local: chrono::NaiveDateTime, (rows, cols): (usize, usize)) -> bool {
+async fn run_script(e: &Engine, inst: &str, manifest: &Value, settings: Option<&Value>, secrets: &serde_json::Map<String, Value>, mock: Option<String>, now: i64, local: chrono::NaiveDateTime, (rows, cols): (usize, usize), dots: bool) -> bool {
     let m = rattleboard_core::plugins::parse(manifest, false).expect("manifest");
     let spec = m.script.clone().expect("script");
     let mut values: serde_json::Map<String, Value> = m.settings.iter().map(|s| (s.key.clone(), s.default.clone())).collect();
@@ -115,6 +130,7 @@ async fn run_script(e: &Engine, inst: &str, manifest: &Value, settings: Option<&
         utc_offset: (local - utc).num_minutes(),
         rows,
         cols,
+        dots,
         name: m.name.clone(),
         settings: values,
         declared: m.secrets.iter().map(|s| s.key.clone()).collect(),

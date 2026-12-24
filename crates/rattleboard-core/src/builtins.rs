@@ -1,7 +1,8 @@
 //! The built-in plugins drawn by native code: clock, countdown, weather, message of the day
 //! and quote of the day. (RSS, calendar and JSON URL are plain manifests; see `plugins.rs`.)
 
-use crate::cards::{ClockStyle, Colour, Face, FILLED, RAINBOW};
+use crate::cards::{ClockStyle, Colour, Face, Picture, FILLED, RAINBOW};
+use crate::dot_faces::{Art, Sky};
 use crate::plugins::{self, format_time, Data, Item};
 use chrono::{Datelike, Duration as Days, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde_json::{Map, Value};
@@ -56,8 +57,17 @@ pub fn clock(settings: &Map<String, Value>, now: NaiveDateTime, now_ms: i64, clo
     let ampm = if now.hour() < 12 { "AM" } else { "PM" };
     let colour = colour(settings);
     let chip = if colour == Colour::Off { None } else { chip };
+    let art = match text(settings, "style") {
+        "analog" => Some(Art::Analog { hour: now.hour(), minute: now.minute(), time: time_short(now, clock24), date: format_time(now, "ddd d MMM") }),
+        "orbit" => {
+            let date = format_time(now, "ddd d MMM");
+            Some(Art::Orbit { time: time_short(now, clock24), date: if clock24 { date } else { format!("{ampm} {date}") } })
+        }
+        _ => None,
+    };
     let style = match text(settings, "style") {
-        "colour" => Some(ClockStyle::Colour),
+        // On flaps, the flip-dot styles are the colour clock.
+        "colour" | "analog" | "orbit" => Some(ClockStyle::Colour),
         "daypart" => Some(ClockStyle::Daypart),
         "playful" => Some(ClockStyle::Playful),
         _ => None,
@@ -65,7 +75,7 @@ pub fn clock(settings: &Map<String, Value>, now: NaiveDateTime, now_ms: i64, clo
     if let Some(style) = style {
         let time = time_short(now, clock24);
         let date = format_time(now, "ddd d MMM");
-        return Face::Clock {
+        let face = Face::Clock {
             style,
             sub: if clock24 { date.clone() } else { format!("{ampm} {date}") },
             line: if clock24 { time.clone() } else { format!("{time} {ampm}") },
@@ -75,6 +85,10 @@ pub fn clock(settings: &Map<String, Value>, now: NaiveDateTime, now_ms: i64, clo
             minute: now.minute(),
             colour,
             accent: chip.unwrap_or(69),
+        };
+        return match art {
+            Some(a) => Face::Dotted { base: Box::new(face), picture: Picture::Drawn(a) },
+            None => face,
         };
     }
     match text(settings, "style") {
@@ -317,7 +331,8 @@ fn rattleboard_base(address: &str) -> Result<String, String> {
 /// What the followed board shows now: one item with its characters, keyed by them, and the
 /// fields "mirrored" and "rotation" when a Rattleboard says it's showing a mirror itself, or
 /// its own rotation.
-pub async fn mirror(c: &reqwest::Client, settings: &Map<String, Value>, key: &str) -> Result<Data, String> {
+/// `dots`: bring its picture too, for a flip-dot board.
+pub async fn mirror(c: &reqwest::Client, settings: &Map<String, Value>, key: &str, dots: bool) -> Result<Data, String> {
     use crate::vestaboard;
     let (layout, marks) = match text(settings, "board") {
         "cloud" => (vestaboard::read_cloud(c, key.trim()).await?.layout, (false, false)),
@@ -343,7 +358,11 @@ pub async fn mirror(c: &reqwest::Client, settings: &Map<String, Value>, key: &st
                 .map_err(vestaboard::describe)?;
             let marks = (res.headers().contains_key(MIRRORED_HEADER), res.headers().contains_key(ROTATION_HEADER));
             let v = vestaboard::json_or_status(res).await?;
-            (vestaboard::grid(&v)?, marks)
+            let mut layout = vestaboard::grid(&v)?;
+            if dots {
+                layout = crate::boards::read_dots(c, &base, key.trim(), layout, None).await;
+            }
+            (layout, marks)
         }
     };
     let mut fields = std::collections::BTreeMap::new();
@@ -352,7 +371,10 @@ pub async fn mirror(c: &reqwest::Client, settings: &Map<String, Value>, key: &st
             fields.insert(name.to_string(), "1".to_string());
         }
     }
-    let key = plugins::hash(&[&serde_json::to_string(&layout).unwrap_or_default()]);
+    let mut key = plugins::hash(&[&serde_json::to_string(&layout).unwrap_or_default()]);
+    if let Some(d) = &layout.dots {
+        key = plugins::hash(&[&key, &d.key()]);
+    }
     Ok(Data { items: vec![Item { key, characters: Some(layout), fields, ..Default::default() }], single: true })
 }
 
@@ -439,7 +461,20 @@ pub fn weather_item(name: &str, v: &Value, fahrenheit: bool) -> Option<Item> {
         lines.push(extra.join("  "));
     }
     let c = if fahrenheit { (t - 32.0) * 5.0 / 9.0 } else { t };
-    let fields = [("temp_c".to_string(), format!("{}", c.round() as i64))].into_iter().collect();
+    let range = match (hi, lo) {
+        (Some(h), Some(l)) => format!("{}° / {}°", h.round(), l.round()),
+        _ => String::new(),
+    };
+    let fields = [
+        ("temp_c", format!("{}", c.round() as i64)),
+        ("temp", format!("{}°", t.round())),
+        ("words", words.to_string()),
+        ("range", range),
+        ("code", cur["weather_code"].as_i64().unwrap_or(-1).to_string()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
     Some(Item { key: plugins::hash(&[name, &lines.join("\n")]), title: name.to_string(), body: lines.join("\n"), chip: Some(chip), fields, ..Default::default() })
 }
 
@@ -466,7 +501,12 @@ pub fn weather_face(it: &Item, name: String, time: String, colour: Colour, chip:
             body = format!("{{{}}} {body}", temp_colour(c));
         }
     }
-    Face::Standard { chip, name, time, body, pages: 1 }
+    let face = Face::Standard { chip, name, time, body, pages: 1 };
+    let field = |k: &str| it.fields.get(k).cloned().unwrap_or_default();
+    match field("code").parse().ok() {
+        Some(code) => Face::Dotted { base: Box::new(face), picture: Picture::Drawn(Art::Weather { sky: Sky::of(code), temp: field("temp"), words: field("words"), range: field("range") }) },
+        None => face,
+    }
 }
 
 // ---------------------------------------------------------------- message of the day
@@ -812,9 +852,9 @@ mod tests {
         let v = json!({"current": {"temperature_2m": 81.0, "weather_code": 0}, "daily": {}});
         let it = weather_item("Austin", &v, true).unwrap();
         assert_eq!(it.fields["temp_c"], "27");
-        let Face::Standard { chip, body, .. } = weather_face(&it, "Austin".into(), "9:41".into(), Colour::Playful, None) else { panic!() };
+        let Face::Standard { chip, body, .. } = weather_face(&it, "Austin".into(), "9:41".into(), Colour::Playful, None).flat() else { panic!() };
         assert_eq!((chip, body.as_str()), (65, "{64} 81° Clear"));
-        let Face::Standard { chip, body, .. } = weather_face(&it, "Austin".into(), "9:41".into(), Colour::Off, Some(67)) else { panic!() };
+        let Face::Standard { chip, body, .. } = weather_face(&it, "Austin".into(), "9:41".into(), Colour::Off, Some(67)).flat() else { panic!() };
         assert_eq!((chip, body.as_str()), (0, "81° Clear"));
         assert_eq!((tag_colour("work"), tag_colour("funny"), tag_colour("love"), tag_colour("other")), (Some(67), Some(64), Some(63), None));
         // My own quotes (no tags) take the day's rainbow colour

@@ -30,7 +30,7 @@ function web(dir) {
   mkdirSync(join(dir, 'shared'), { recursive: true });
   mkdirSync(join(dir, 'fonts'), { recursive: true });
   for (const f of ['saver.html', 'saver.js']) copyFileSync(join(root, 'src', f), join(dir, f));
-  for (const f of ['split-flap.js', 'base.css']) copyFileSync(join(root, 'src', 'shared', f), join(dir, 'shared', f));
+  for (const f of ['split-flap.js', 'flip-dot.js', 'base.css']) copyFileSync(join(root, 'src', 'shared', f), join(dir, 'shared', f));
   for (const w of [500, 600]) copyFileSync(join(root, 'src', 'fonts', `barlow-semi-condensed-${w}.woff2`), join(dir, 'fonts', `barlow-semi-condensed-${w}.woff2`));
 }
 

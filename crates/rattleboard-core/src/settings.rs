@@ -24,6 +24,12 @@ pub struct Settings {
     pub board_name: String,
     /// "black" | "white"
     pub finish: String,
+    /// What the board is made of: "flap" (split flaps) | "dots" (flip dots)
+    pub display: String,
+    /// Flip dots: the lit side's colour, one of `DOT_COLORS`
+    pub dot_color: String,
+    /// Flip dots: colour tiles and pictures in their own colours, rather than all in one
+    pub dot_multi: bool,
     /// "Match each message" (the default): every message shows at its own size, and the board
     /// window follows. Off: the board is always `model`'s size and centres other sizes.
     pub adaptive: bool,
@@ -121,6 +127,9 @@ pub struct Settings {
     pub screensaver: bool,
 }
 
+/// The colours a flip-dot board's lit dots come in.
+pub const DOT_COLORS: [&str; 6] = ["yellow", "white", "green", "orange", "red", "blue"];
+
 /// Board sizes by name: rows × columns.
 pub const PRESETS: [(&str, usize, usize); 3] = [("standard", 6, 22), ("compact", 3, 15), ("large", 8, 30)];
 pub const CUSTOM_ROWS: (usize, usize) = (2, 12);
@@ -134,6 +143,9 @@ impl Default for Settings {
         Self {
             board_name: "Rattleboard".into(),
             finish: "black".into(),
+            display: "flap".into(),
+            dot_color: "yellow".into(),
+            dot_multi: false,
             adaptive: true,
             model: "standard".into(),
             rows: 6,
@@ -223,6 +235,12 @@ impl Settings {
             self.scale = 1.0;
         }
         self.scale = self.scale.clamp(0.4, 3.0);
+        if self.display != "dots" {
+            self.display = "flap".into();
+        }
+        if !DOT_COLORS.contains(&self.dot_color.as_str()) {
+            self.dot_color = "yellow".into();
+        }
         if self.sound_style != "departure" {
             self.sound_style = "classic".into();
         }
@@ -265,6 +283,10 @@ impl Settings {
             self.update_url.clear();
         }
         self
+    }
+
+    pub fn dots(&self) -> bool {
+        self.display == "dots"
     }
 
     pub fn floating(&self) -> bool {

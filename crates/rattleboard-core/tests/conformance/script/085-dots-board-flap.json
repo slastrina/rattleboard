@@ -1,0 +1,38 @@
+{
+  "about": "Without dots in the input's board, ctx.board.dots is null; canvases still work.",
+  "expect": {
+    "output": {
+      "align": null,
+      "color": null,
+      "dwell": null,
+      "id": null,
+      "link": null,
+      "pages": [
+        {
+          "text": "null 90X24"
+        }
+      ],
+      "priority": "ambient",
+      "type": "card"
+    }
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": false,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-board-flap",
+  "script": "export default (ctx) => { const c = ctx.canvas(); return String(ctx.board.dots) + ' ' + c.width + 'X' + c.height; }"
+}

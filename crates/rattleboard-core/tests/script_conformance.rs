@@ -23,6 +23,7 @@ fn input_of(v: &Value) -> Input {
         utc_offset: i["utcOffset"].as_i64().unwrap(),
         rows: i["board"]["rows"].as_u64().unwrap() as usize,
         cols: i["board"]["cols"].as_u64().unwrap() as usize,
+        dots: i["board"]["dots"] == true,
         name: i["name"].as_str().unwrap_or("").into(),
         settings: i["settings"].as_object().cloned().unwrap_or_default(),
         declared: secrets.keys().cloned().collect(),
@@ -125,5 +126,26 @@ fn prelude_matches() {
     let p = dir().join("../script-prelude.js");
     if let Ok(text) = std::fs::read_to_string(&p) {
         assert_eq!(text, script::PRELUDE, "{} differs from script_prelude.js", p.display());
+    }
+}
+
+/// Fills in the expectation of vectors that have none yet ("expect": {"output": null}) from
+/// this engine, to be read over before they're kept:
+/// RATTLEBOARD_CONFORMANCE=../../../rattleboard-plugins/conformance/script cargo test -p rattleboard-core --test script_conformance fill -- --ignored
+#[test]
+#[ignore]
+fn fill() {
+    for f in std::fs::read_dir(dir()).unwrap().filter_map(|e| e.ok().map(|e| e.path())) {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        if v["expect"] != json!({"output": null}) {
+            continue;
+        }
+        let out = script::run(v["script"].as_str().unwrap(), &input_of(&v), &MockFetcher::from_json(&v["fetch"]));
+        v["expect"] = match &out.result {
+            Ok(o) => json!({"output": o.to_json()}),
+            Err(e) => json!({"error": e.kind, "message": e.message}),
+        };
+        println!("{}: {}", f.display(), v["expect"]);
+        std::fs::write(&f, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
     }
 }

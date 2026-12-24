@@ -1,4 +1,4 @@
-// Compose: write a message or a sequence of frames, preview it in split flaps, and send it to
+// Compose: write a message or a sequence of frames, preview it on the board, and send it to
 // this board, a saved one, a group or all of them. panel.js draws it like its other views
 // (viewCompose).
 const blankTr = () => ({ strategy: 'classic', stepIntervalMs: 120, stepSize: 1 });
@@ -10,6 +10,7 @@ const C = {
   frames: [], sel: -1,
   name: '', loop: false,
   // 'type' places the cursor; any other value is a flap code to paint with.
+  dotBrush: 1, dotPen: 2,
   brush: 'type', cursor: { r: 0, c: 0 },
   drafts: [], draftId: '',
   status: null, busy: false,
@@ -27,7 +28,7 @@ for (let c = 1; c <= 26; c++) CODE[String.fromCharCode(64 + c)] = c;
 for (let i = 1; i <= 9; i++) CODE[String(i)] = 26 + i;
 for (const k in RB.SYM) CODE[RB.SYM[k]] = +k;
 
-const preview = document.createElement('split-flap-board');
+const preview = document.createElement('rattle-board');
 preview.id = 'cmpBoard';
 
 const cur = () => (C.sel >= 0 && C.frames[C.sel]) || C.msg;
@@ -60,11 +61,29 @@ const trBody = tr => (tr.strategy === 'classic' ? {} : { strategy: tr.strategy, 
 const playingHere = () => (S.playing || []).filter(p => p.via === C.target || p.target === C.target);
 const isGroup = () => C.target === 'all' || C.target.startsWith('group:');
 
+// ---- pictures for boards of flip dots
+const hasPics = () => [C.msg, ...C.frames].some(it => it.mode === 'dots');
+// The message's picture at the editor's size: made if there's none, centred if it was another.
+function dotsOf(it) {
+  const { rows, cols } = dims(), width = cols * 6, height = rows * 8;
+  if (!it.pic) it.pic = { width, height, frame: RattleBoard.encode(new Uint8Array(width * height)) };
+  const p = RattleBoard.decode({ ...it.pic, frames: [it.pic.frame] })[0];
+  if (it.pic.width === width && it.pic.height === height) return p;
+  const out = new Uint8Array(width * height), dx = Math.floor((width - it.pic.width) / 2), dy = Math.floor((height - it.pic.height) / 2);
+  for (let y = 0; y < it.pic.height; y++) for (let x = 0; x < it.pic.width; x++) {
+    const X = x + dx, Y = y + dy;
+    if (X >= 0 && Y >= 0 && X < width && Y < height) out[Y * width + X] = p[y * it.pic.width + x];
+  }
+  it.pic = { width, height, frame: RattleBoard.encode(out) };
+  return out;
+}
+const picOf = it => { if (it.mode !== 'dots') return null; dotsOf(it); return { width: it.pic.width, height: it.pic.height, frames: [it.pic.frame] }; };
+
 function relayout(it) {
   const { rows, cols } = dims();
   return RB.invoke('layout_text', { text: it.text, rows, cols }).then(g => { it.grid = g; });
 }
-const relayoutAll = () => Promise.all([C.msg, ...C.frames].filter(it => it.mode === 'text').map(relayout));
+const relayoutAll = () => Promise.all([C.msg, ...C.frames].filter(it => it.mode !== 'grid').map(relayout));
 
 // ---------------------------------------------------------------- view
 
@@ -88,8 +107,10 @@ function viewCompose() {
   const drafts = C.drafts.map(d => [d.id, d.name]);
   const tr = it.tr, classic = tr.strategy === 'classic';
   const showBoard = it.mode === 'text' || C.preview;
-  const editor = showBoard ? '' : gridEditor();
-  const textBox = it.mode === 'text' && !C.preview
+  const editor = showBoard ? '' : it.mode === 'dots' ? dotsEditor() : gridEditor();
+  const textBox = it.mode === 'dots' && !C.preview
+    ? `<div style="display:flex; align-items:center; gap:10px"><span class="lbl" style="white-space:nowrap">On split flaps</span><input class="field" data-cmp="text" value="${esc(it.text)}" spellcheck="false" placeholder="What boards without dots show instead" style="flex:1"></div>`
+    : it.mode === 'text' && !C.preview
     ? `<textarea class="field" data-cmp="text" rows="3" spellcheck="false" placeholder="Type a message. {r} {o} {y} {g} {b} {v} {w} {k} or {63}–{70} add colour chips." style="width:100%; height:auto; min-height:64px; padding:6px 8px; resize:vertical; line-height:1.4">${esc(it.text)}</textarea>
        <div class="hint" style="margin-top:-6px">Upper-cased, word-wrapped and centred, exactly as the board lays out text it's sent. A new line starts a new row.</div>` : '';
   return `<div class="hdr" style="display:flex; align-items:center; gap:10px; padding:14px 24px 12px; border-bottom:1px solid rgba(0,0,0,.08)">
@@ -106,7 +127,7 @@ function viewCompose() {
       ${deliveryList()}
       ${sizePicker}
       <div style="display:flex; align-items:center; gap:10px">
-        ${seg([['text', 'Text'], ['grid', 'Grid']], it.mode, 'cmpMode')}
+        ${seg([['text', 'Text'], ['grid', 'Grid'], ...(it.mode === 'dots' || ds.some(d => d.dots) ? [['dots', 'Dots']] : [])], it.mode, 'cmpMode')}
         ${C.frames.length ? `<span class="hint">Editing frame ${C.sel + 1} of ${C.frames.length}</span>` : ''}
         <div style="flex:1"></div>
         ${showBoard ? `<button class="btn" data-act="cmpReplay" ${C.preview ? 'disabled' : ''}>Replay</button>` : `<button class="btn" data-act="cmpClear">Clear</button>`}
@@ -114,7 +135,7 @@ function viewCompose() {
       <div style="display:flex; justify-content:center; padding:14px 0; border-radius:10px; background:rgba(0,0,0,.05); overflow:hidden">
         ${showBoard ? `<div id="cmpPreview" style="min-height:${previewHeight(rows, cols)}px"></div>` : editor}
       </div>
-      ${showBoard ? '' : palette()}
+      ${showBoard ? '' : it.mode === 'dots' ? dotTools() : palette()}
       ${textBox}
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
         <span class="lbl">Transition</span>
@@ -179,6 +200,43 @@ function gridEditor() {
   }).join('')}</div>`).join('');
   return `<div id="cmpGrid" style="display:flex; flex-direction:column; gap:4px; padding:${Math.round(w * 0.9)}px; border-radius:${Math.round(w * 0.4)}px; background:${fin.frame}; touch-action:none">${html}</div>`;
 }
+function dotsEditor() {
+  const { rows, cols } = dims(), p = Math.max(2, Math.floor(620 / (cols * 6) * 2) / 2);
+  return `<div style="padding:16px; border-radius:10px; background:${RB.fin(S.settings.finish).frame}"><canvas id="cmpDots" data-pitch="${p}" style="display:block; width:${cols * 6 * p}px; height:${rows * 8 * p}px; cursor:crosshair; touch-action:none"></canvas></div>`;
+}
+// The colours a picture is drawn in: every colour is simply lit on a board of one colour.
+const DOT_NAMES = ['Off', 'On', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Violet', 'White'];
+const dotHex = c => (c === 0 ? '#1d1e1f' : c === 1 || !S.settings.dotMulti ? RattleBoard.LIT[S.settings.dotColor] || RattleBoard.LIT.yellow : RattleBoard.COLORS[c]);
+function drawDots() {
+  const c = document.getElementById('cmpDots');
+  if (!c) return;
+  const { rows, cols } = dims(), q = 2 * +c.dataset.pitch, W = cols * 6, d = dotsOf(cur()), g = c.getContext('2d');
+  c.width = W * q; c.height = rows * 8 * q;
+  g.fillStyle = '#0c0c0d'; g.fillRect(0, 0, c.width, c.height);
+  d.forEach((v, i) => { g.fillStyle = dotHex(v); g.beginPath(); g.arc((i % W + 0.5) * q, (Math.floor(i / W) + 0.5) * q, q * 0.44, 0, 7); g.fill(); });
+}
+function dotTools() {
+  const colors = S.settings.dotMulti || dests().some(d => d.id !== 'this' && d.dots) ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : [0, 1];
+  return `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px">
+      <div style="display:flex; gap:4px">${colors.map(c => `<button class="pal ${C.dotBrush === c ? 'on' : ''}" data-act="cmpDotBrush" data-v="${c}" title="${DOT_NAMES[c]}" style="background:${c === 0 ? '#1d1e1f' : c === 1 ? dotHex(1) : RattleBoard.COLORS[c]}"></button>`).join('')}</div>
+      <span class="lbl">Pen</span>${seg([[1, '1'], [2, '2'], [4, '4'], [8, '8']], C.dotPen, 'cmpDotPen')}
+      <button class="btn" data-act="cmpDotText" title="Draw the text below in dots, to paint over">Stamp the text</button>
+      <button class="btn" data-act="cmpDotInvert">Invert</button>
+    </div>
+    <div class="hint">Drag to paint. Boards of split flaps, and Vestaboards, show the text below instead.</div>`;
+}
+let dotStroke = null;
+function paintDots(e) {
+  const c = document.getElementById('cmpDots'); if (!c) return;
+  const r = c.getBoundingClientRect(), { rows, cols } = dims(), W = cols * 6, H = rows * 8, it = cur(), d = dotsOf(it), n = C.dotPen;
+  const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H, from = dotStroke.at || [x, y], steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1])));
+  for (let k = 0; k <= steps; k++) {
+    const X = Math.floor(from[0] + (x - from[0]) * k / steps - (n - 1) / 2), Y = Math.floor(from[1] + (y - from[1]) * k / steps - (n - 1) / 2);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (X + i >= 0 && Y + j >= 0 && X + i < W && Y + j < H) d[(Y + j) * W + X + i] = C.dotBrush;
+  }
+  dotStroke.at = [x, y];
+  it.pic.frame = RattleBoard.encode(d); edited(); drawDots();
+}
 const cellBg = (code, fin) => `background:${code >= 63 ? (code === 71 ? fin.ink : RB.HEX[code]) : fin.tile}`;
 
 function palette() {
@@ -208,7 +266,7 @@ function sequenceSection(min) {
       <div style="background:${fin.frame}; padding:4px; border-radius:3px; display:flex; flex-direction:column; gap:1px">${thumb}</div>
       <div style="display:flex; flex-direction:column; gap:2px; min-width:0">
         <span class="flap-font" style="font-size:13.5px; letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${esc(RB.decode(g) || '(blank)')}</span>
-        <span style="font-size:11.5px; color:#6b6d72">${f.mode === 'grid' ? 'Grid' : 'Text'}${name}${short ? ` · held ${min} s on this board` : ''}</span>
+        <span style="font-size:11.5px; color:#6b6d72">${f.mode === 'grid' ? 'Grid' : f.mode === 'dots' ? 'Dots' : 'Text'}${name}${short ? ` · held ${min} s on this board` : ''}</span>
       </div>
       <div style="display:flex; align-items:center; gap:6px"><span class="hint">Hold</span><input class="field" type="number" min="1" max="3600" style="width:64px" value="${f.hold}" data-hold="${i}"><span class="hint">s</span></div>
       <div style="display:flex; gap:3px">
@@ -252,29 +310,32 @@ function composeEdit(grid) {
   Object.assign(C, { msg: Object.assign(newItem('grid'), { cells: JSON.parse(JSON.stringify(grid)) }), frames: [], sel: -1, draftId: '', name: '', loop: false, status: null, deliveries: [], brush: 'type', cursor: { r: 0, c: 0 } });
 }
 
-// The preview's tile size, and its height (the same sums as split-flap.js), so the window is
+// The preview's tile size, and its height, so the window is
 // sized for the board before the board has drawn itself.
 const previewTile = cols => Math.max(8, Math.min(40, Math.round(600 / (1.17 * cols))));
+// A picture shows on dots, whatever this computer's own board is made of.
+const previewKind = () => (hasPics() ? 'dots' : S.settings.display);
 function previewHeight(rows, cols) {
-  const t = previewTile(cols), h = Math.round(t * 1.42);
-  return rows * h + (rows - 1) * Math.max(3, Math.round(t * 0.3)) + 2 * Math.max(22, Math.round(t * 1.15));
+  return RattleBoard.size(previewKind(), previewTile(cols), rows, cols)[1];
 }
 
 // After each render: put the persistent preview board back (it keeps flipping across renders).
 function composeAfter() {
+  drawDots();
   const slot = document.getElementById('cmpPreview');
   if (!slot) return;
   const { rows, cols } = dims(), s = S.settings;
   const set = (k, v) => { if (preview.getAttribute(k) !== String(v)) preview.setAttribute(k, v); };
-  set('rows', rows); set('cols', cols); set('tile', previewTile(cols)); set('finish', s.finish);
+  set('rows', rows); set('cols', cols); set('tile', previewTile(cols)); RB.look(preview, s); set('display', previewKind());
   const flapSound = s.soundStyle === 'departure' ? 'departure' : 'on';
-  set('speed', s.speed); set('sound', s.sound ? flapSound : 'off');
+  set('sound', s.sound ? flapSound : 'off');
   slot.appendChild(preview);
   if (!C.preview) showCurrent();
 }
 function showCurrent() {
   const it = cur();
   preview.setAttribute('transition', JSON.stringify(it.tr));
+  preview.dots = picOf(it);
   preview.setAttribute('message', JSON.stringify(layoutOf(it)));
 }
 function refreshStatus() { const el = document.getElementById('cmpStatus'); if (el) el.innerHTML = statusLine(); }
@@ -305,6 +366,11 @@ function paintEl(el) {
 
 let painting = false;
 root.addEventListener('pointerdown', e => {
+  if (L.view !== 'compose' || e.button !== 0 || e.target.id !== 'cmpDots') return;
+  dotStroke = {}; paintDots(e); e.preventDefault();
+});
+root.addEventListener('pointermove', e => { if (dotStroke) paintDots(e); });
+root.addEventListener('pointerdown', e => {
   const el = L.view === 'compose' && e.button === 0 && e.target.closest('[data-cell]');
   if (!el) return;
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -316,7 +382,7 @@ root.addEventListener('pointermove', e => {
   const cell = el && el.closest('[data-cell]');
   if (cell) paintEl(cell);
 });
-document.addEventListener('pointerup', () => { painting = false; });
+document.addEventListener('pointerup', () => { painting = false; dotStroke = null; });
 
 document.addEventListener('keydown', e => {
   if (L.view !== 'compose' || cur().mode !== 'grid' || C.preview || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -386,6 +452,7 @@ function setSize(size) {
 // itself; adaptive boards get the picked size as a hint. A grid goes exactly as drawn.
 const body = it => (it.mode === 'text'
   ? { text: it.text, ...(adaptiveAny() ? dims() : {}), ...trBody(it.tr) }
+  : it.mode === 'dots' ? { text: it.text, dots: picOf(it), ...(adaptiveAny() ? dims() : {}), ...trBody(it.tr) }
   : { characters: layoutOf(it), ...trBody(it.tr) });
 const sequenceBody = () => ({ name: C.name, loop: C.loop, frames: C.frames.map(f => ({ ...body(f), hold: f.hold })) });
 function done(p, ok) {
@@ -432,12 +499,13 @@ const sleep = (ms, run) => new Promise(res => {
   const end = Date.now() + ms;
   const t = setInterval(() => { if (run.stop || Date.now() >= end) { clearInterval(t); res(); } }, 100);
 });
-function flip(grid, tr) {
+function flip(grid, tr, dots) {
   return new Promise(res => {
     const fin = () => { preview.removeEventListener('flapdone', fin); res(); };
     preview.addEventListener('flapdone', fin);
     preview.setAttribute('transition', JSON.stringify(tr));
     preview.setAttribute('seq', ++C.pseq);
+    preview.dots = dots;
     preview.setAttribute('message', JSON.stringify(grid));
   });
 }
@@ -448,7 +516,7 @@ async function previewPlay() {
   do {
     for (let i = 0; i < frames.length && !run.stop; i++) {
       run.n = i + 1; refreshStatus();
-      await flip(layoutOf(frames[i]), frames[i].tr);
+      await flip(layoutOf(frames[i]), frames[i].tr, picOf(frames[i]));
       if (frames.length > 1 || C.loop) await sleep(frames[i].hold * 1000, run);
     }
   } while (C.loop && C.frames.length && !run.stop);
@@ -457,9 +525,9 @@ async function previewPlay() {
 
 // ---------------------------------------------------------------- drafts
 
-const strip = it => ({ mode: it.mode, text: it.text, cells: it.cells, hold: it.hold, tr: it.tr });
+const strip = it => ({ mode: it.mode, text: it.text, cells: it.cells, pic: it.pic, hold: it.hold, tr: it.tr });
 function draftName() {
-  const first = [C.msg, ...C.frames].map(it => (it.mode === 'text' ? it.text : RB.decode(fitTo(it.cells)))).find(t => t && t.trim());
+  const first = [C.msg, ...C.frames].map(it => (it.mode !== 'grid' ? it.text : RB.decode(fitTo(it.cells)))).find(t => t && t.trim());
   return C.name || (first ? first.trim().split('\n')[0].slice(0, 32) : 'Untitled');
 }
 function saveDraft() {
@@ -486,16 +554,29 @@ function newDraft() {
 
 // ---------------------------------------------------------------- actions
 
+// The message as the board would draw it in dots, over what's there already.
+function stampText(it) {
+  const { rows, cols } = dims(), d = dotsOf(it), t = RattleBoard.cells(layoutOf({ ...it, mode: it.mode === 'grid' ? 'grid' : 'text' }), rows, cols, S.settings.dotMulti);
+  it.pic.frame = RattleBoard.encode(d.map((v, i) => t[i] || v));
+}
+
 RB.delegate(root, 'click', {
   cmpMode: el => {
     const it = cur(); if (it.mode === el.dataset.v) return;
     // Switching to Grid starts from what the text lays out to, so it can be touched up.
     if (el.dataset.v === 'grid' && (!it.cells || !it.cells.flat().some(Boolean))) it.cells = fitTo(it.grid);
+    if (el.dataset.v === 'dots' && !it.pic) stampText(it);
     it.mode = el.dataset.v; edited();
-    (it.mode === 'text' ? relayout(it) : Promise.resolve()).then(() => render(true));
+    (it.mode !== 'grid' ? relayout(it) : Promise.resolve()).then(() => render(true));
   },
   cmpBrush: el => { C.brush = el.dataset.v === 'type' ? 'type' : +el.dataset.v; render(true); },
-  cmpClear: () => { cur().cells = blankGrid(); C.cursor = { r: 0, c: 0 }; edited(); render(true); },
+  cmpDotBrush: el => { C.dotBrush = +el.dataset.v; render(true); },
+  cmpDotPen: el => { C.dotPen = +el.dataset.v; render(true); },
+  cmpDotText: () => { const it = cur(); relayout(it).then(() => { stampText(it); edited(); render(true); }); },
+  cmpDotInvert: () => { const it = cur(); it.pic.frame = RattleBoard.encode(dotsOf(it).map(v => (v ? 0 : 1))); edited(); render(true); },
+  cmpClear: () => {
+    if (cur().mode === 'dots') { cur().pic = null; edited(); return render(true); }
+    cur().cells = blankGrid(); C.cursor = { r: 0, c: 0 }; edited(); render(true); },
   cmpReplay: () => { preview.setAttribute('seq', ++C.pseq); },
   cmpLoop: () => { C.loop = !C.loop; render(true); },
   cmpFrame: (el, e) => { if (e.target.closest('input')) return; C.sel = +el.dataset.v; render(true); },

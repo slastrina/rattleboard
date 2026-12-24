@@ -22,6 +22,7 @@ Vestaboard is a trademark of Vestaboard, Inc. Rattleboard is not affiliated with
 ## Features
 
 - **Real split-flap motion.** The flaps spin through a full drum: blank, A–Z, 0–9, punctuation, then the colour chips, in black or white finish.
+- **Or flip dots.** Turn the same board into 132 × 48 flip dots that sweep over with a patter, in one colour or many, with a moving clock and animated weather. See [Flip dots](#flip-dots).
 - **Any message size.** By default the board shows each message at the size it was sent at, from 1 × 1 up to 12 × 40, and the pop-up or widget resizes to fit. Or fix it at Standard (6 × 22), Compact (3 × 15), Large (8 × 30) or a custom size. See [Board sizes](#board-sizes).
 - **Transitions.** Messages can flip in all at once, or in a wave: by column, reverse column, from the edges to the centre, by row, diagonally or at random. See [Transitions](#transitions).
 - **Flap sound.** Optional **Classic** and **Departure board** sounds, synthesized live while the flaps turn. Choose a style under **Settings → Behavior**.
@@ -172,6 +173,7 @@ Rattleboard comes with a screen saver. While Rattleboard is running, it shows wh
   - On macOS it goes into `~/Library/Screen Savers`, and System Settings → Screen Saver opens so you can choose **Rattleboard**.
   - On Windows it goes into `%LOCALAPPDATA%\Rattleboard`, becomes your screen saver, and the screen saver settings open so you can set when it starts.
 - **Updates:** it follows the app. When Rattleboard updates, the installed screen saver is replaced with the new version's the next time Rattleboard starts. **Remove** takes it out again.
+- **It looks like your board:** split flaps or [flip dots](#flip-dots), in the same colours and finish, whichever Rattleboard is set to.
 - **Burn-in care** (OLED screens especially):
   - The board and its credit drift a few pixels every minute.
   - Every five minutes every flap turns over: a wave of colour sweeps the board, then the flaps carry on round their drums back to what was there, so every letter, number and colour flap gets its turn.
@@ -218,6 +220,9 @@ Everything is set with environment variables (`-e NAME=value`):
 | `RATTLEBOARD_ROWS`, `RATTLEBOARD_COLS` | | The custom size: 2–12 rows, 8–40 columns |
 | `RATTLEBOARD_ADAPTIVE` | `false` | `true` shows each message at its own size, like **Match each message** |
 | `RATTLEBOARD_FINISH` | `black` | `black` or `white` |
+| `RATTLEBOARD_DISPLAY` | `flap` | `flap` or `dots`: split flaps or [flip dots](#flip-dots) |
+| `RATTLEBOARD_DOT_COLOR` | `yellow` | The dots' colour: `yellow`, `white`, `green`, `orange`, `red` or `blue` |
+| `RATTLEBOARD_DOT_MULTI` | `false` | `true` shows pictures and colour tiles in their own colours |
 | `RATTLEBOARD_VIEWERS` | `open` | Who may watch the board page: `open` or `token` (see below) |
 | `RATTLEBOARD_VIEWER_TOKEN` | generated into `/data/viewer-token` | The viewer token, when viewers need one (setting it turns `token` on) |
 | `RATTLEBOARD_URL` | | This board's address as phones reach it, e.g. `http://192.168.1.20:7070`, for pairing from the command line |
@@ -358,6 +363,33 @@ On Raspberry Pi OS releases where the command is `chromium`, use that instead. T
 - **Raspberry Pi 3 and Zero 2 W** can run 64-bit Raspberry Pi OS and the arm64 builds, but they aren't tested, and with 1 GB or 512 MB of memory a WebKit or Chromium window showing the board may struggle. Rattleboard Web itself is light, so they suit serving the board to tablets and TVs elsewhere.
 - **Raspberry Pi Zero, Zero W and Pi 1** (ARMv6) aren't supported.
 
+## Flip dots
+
+**Settings → Display → Board** changes the board from split flaps to **flip dots**: small discs, dark on one side and coloured on the other, like the signs on old buses. Every character is a 6 × 8 cell of dots, so a Standard board is 132 × 48. Everything works as it does on flaps: messages, transitions, sequences, sources, plugins, agents, the API and [Rattleboard Web](#rattleboard-web-docker). The [screen saver](#screen-saver-macos-and-windows) uses the same look.
+
+- **Colour:** yellow, white, green, orange, red or blue on black. The colour tiles become textures, so they can still be told apart. **Many colours** shows colour tiles and pictures in their own colours, with letters in the colour you picked.
+- **Sound:** a dry patter as the dots turn over.
+- **Movement:** the clock's **Analog** and **Orbit** styles run every second, the weather has a moving sky, and community plugins marked **Flip dots** (Snake, Game of Life, Tiny aquarium and others) draw pictures and animations of up to 15 frames a second. On flaps, the same plugins show their usual cards.
+- **Other boards:** any message can still go to any board. Pictures go only to Rattleboards that take them; a Vestaboard, or an older Rattleboard, gets the characters that come with every picture. Following a flip-dot Rattleboard from another one brings its pictures too.
+
+### Pictures over the API
+
+A message, notification or sequence frame can carry `dots` beside its `text` or `characters`. Boards of flaps show the characters; boards of flip dots show the picture, in the middle of the board.
+
+```json
+{ "text": "HELLO", "dots": { "width": 132, "height": 48, "frames": ["…", "…"], "fps": 10, "loop": true, "sync": false } }
+```
+
+| Field | |
+| --- | --- |
+| `width`, `height` | In dots: up to 240 × 96. A picture larger than the board isn't used; the characters show instead. |
+| `frames` | 1 to 120 frames, at most 384 KB together. Each is its dots row by row, in runs of 1 to 16, one byte a run (the length less one in the high four bits, the colour in the low four), then base64. Colours: 0 off, 1 lit in the board's colour, 2 red, 3 orange, 4 yellow, 5 green, 6 blue, 7 violet, 8 white. On a board of one colour, anything but 0 is lit. |
+| `fps` | 0.1 to 15, default 10 |
+| `loop` | Default `true`; `false` stops on the last frame |
+| `sync` | `true` picks the frame by the clock (`floor(unix time × fps) mod frames`), so a second hand is right on every board |
+
+`"dots"` in the `features` of `/rattleboard/info` says a board takes pictures, and `"display"` is what it shows now: `flap` or `dots`. A message with a picture can be up to 512 KB.
+
 ## Board sizes
 
 **Settings → Display → Size** chooses how big the board is:
@@ -417,11 +449,12 @@ Rattleboards also answer a few requests of their own under `/rattleboard/`. They
 
 | Request | Body | Response |
 | --- | --- | --- |
-| `GET /rattleboard/info` | — | `{"app":"rattleboard","protocol":3,"version":"0.9.1","platform":"macos","name":"…","board":{"rows":6,"cols":22},"adaptive":true,"features":["sequence","strategy","notify","sources"]}` |
+| `GET /rattleboard/info` | — | `{"app":"rattleboard","protocol":3,"version":"0.9.1","platform":"macos","name":"…","board":{"rows":6,"cols":22},"display":"flap","adaptive":true,"features":["sequence","strategy","notify","dots","sources"]}` |
 | `POST /rattleboard/notify` | `{"text":"…" or "characters":[[…]],"seconds":15,"source":"Build bot","link":"https://…","priority":"alert"}` | `201 {"status":"ok","id":"note-…","seconds":15}`; a [notification](#notifications), shown once |
-| `POST /rattleboard/sequence` | `{"name":"…","loop":true,"frames":[…]}` (up to 256 KB) | `201 {"status":"ok","id":"seq-…","frames":2}` |
+| `POST /rattleboard/sequence` | `{"name":"…","loop":true,"frames":[…]}` (up to 2 MB) | `201 {"status":"ok","id":"seq-…","frames":2}` |
 | `GET /rattleboard/sequence` | — | `{"running":true,"id":"seq-…","name":"Morning","frame":2,"frames":5,"loop":true}` or `{"running":false}` |
 | `DELETE /rattleboard/sequence` | — | `204`; the current frame stays on the board |
+| `GET /rattleboard/dots` | — | `{"characters":[[…]],"key":"…","dots":{…} or null}`: what's up, with its [picture](#pictures-over-the-api). `?have=<key>` answers `{"characters":[[…]],"key":"…","same":true}` while it hasn't changed |
 | `GET /rattleboard/boards` | — | `{"boards":[{"target":"this","name":"This board","kind":"this","rows":6,"cols":22,…}],"groups":[…]}` (desktop) |
 | `POST /rattleboard/send` | `{"target":"<board id>" or "group:<id>" or "all","message":{…}}` | `{"deliveries":[{"name","status","error"}]}`, sent as Compose sends it (desktop) |
 | `POST /mcp` | JSON-RPC (MCP) | See [Agents (MCP)](#agents-mcp) |
@@ -686,9 +719,9 @@ A card that comes from a page (an RSS or Atom story, a calendar event with a URL
 
 | Source | What it shows |
 | --- | --- |
-| **Clock** | Six styles. **Colour** (the default for new clocks): big digits over a bar along the bottom that fills as the hour goes by, in the hour's colour (red, orange, yellow, green, blue, violet, round again). **Time of day**: big digits framed in the time of day's colours: orange and red at dawn (5–8), yellow and blue by day, violet, orange and red at dusk (17–20), blue and violet at night. **Playful**: each digit a different colour, stepping one colour along the rainbow every minute. **Big time** (digits made of tiles, time and date below), **Time and date**, or a **World clock** of up to 3 cities (looked up by name, or given as a time zone like `Europe/London`). Re-drawn as the minute changes, once a minute at most, and that never counts as a card change. |
+| **Clock** | Eight styles. **Colour** (the default for new clocks): big digits over a bar along the bottom that fills as the hour goes by, in the hour's colour (red, orange, yellow, green, blue, violet, round again). **Time of day**: big digits framed in the time of day's colours: orange and red at dawn (5–8), yellow and blue by day, violet, orange and red at dusk (17–20), blue and violet at night. **Playful**: each digit a different colour, stepping one colour along the rainbow every minute. **Big time** (digits made of tiles, time and date below), **Time and date**, or a **World clock** of up to 3 cities (looked up by name, or given as a time zone like `Europe/London`). Two are for [flip dots](#flip-dots): **Analog**, a clock face with a moving second hand, and **Orbit**, big digits with the seconds running round the edge of the board (on flaps they show the Colour clock). Re-drawn as the minute changes, once a minute at most, and that never counts as a card change. |
 | **Countdown** | "12 DAYS TO SAM'S BIRTHDAY" over a progress bar that fills towards the day (a rainbow, red to violet): over the year since last time for a yearly one, over the last 30 days for a one-off. On the last day hours, and in the last hour a minute ticker if you like. One-off or every year, or a preset: New Year's Eve, Christmas, Halloween. On the day: a celebration card ("HAPPY BIRTHDAY SAM" between rainbow bands, with confetti), once as an alert that plays three frames, then in the rotation for the rest of the day, a new frame each minute. |
-| **Weather** | Now, today's high and low, rain and wind for a city, from [Open-Meteo](https://open-meteo.com) (no key needed). °C or °F. The corner chip is the weather's colour (sun yellow, rain blue, cloud and snow white, storms violet), and a tile before the temperature shows how warm it is: violet at 0 °C or below, then blue, green (10°), yellow (18°), orange (25°) and red from 32 °C. |
+| **Weather** | Now, today's high and low, rain and wind for a city, from [Open-Meteo](https://open-meteo.com) (no key needed). °C or °F. The corner chip is the weather's colour (sun yellow, rain blue, cloud and snow white, storms violet), and a tile before the temperature shows how warm it is: violet at 0 °C or below, then blue, green (10°), yellow (18°), orange (25°) and red from 32 °C. On [flip dots](#flip-dots), a moving sky: sun, cloud, fog, rain, snow or a storm. |
 | **RSS or Atom feed** | New stories from any feed address. |
 | **Calendar (iCal)** | Your next event (recurring events included), and an alert 10 minutes before it starts. Use the "secret address in iCal format" from Google Calendar, iCloud or Outlook; it's kept in the credential store like a password. |
 | **JSON URL** | Any JSON API, no code: the address, an optional path to a list of items, paths to the title and body, and an optional card template. |
@@ -807,8 +840,8 @@ export default async function (ctx) {
 ```
 
 - **`hosts`** (required) lists every host the script may fetch from (`api.example.com`, or `*.example.com` for subdomains; `[]` for none). Rattleboard shows them before installing, and refuses any other address.
-- **`ctx`**: `settings`, `board` (`{rows, cols}`), `now` and `local` (the time; `Date` is frozen at it), `fetch(url, {method, headers, body})` → `{status, ok, headers, text(), json()}`, `secret("token")` (a stand-in Rattleboard fills in only in a fetch's URL or headers: the script never sees the value), `hasSecret`, `hmac(algo, key, data)`, `store` (16 KB of JSON kept between runs), and `log`.
-- **It returns** text (laid out like a template, with colour codes), a card (`{text}`, `{characters: [[…]]}` or `{pages: [...]}`, with `color`, `align`, `link`, `priority`, `id`, `dwell`), `{items: [...]}` (shown like a feed: each new item once), or `null`.
+- **`ctx`**: `settings`, `board` (`{rows, cols, dots}`; `dots` is the board's size in dots, or `null` on flaps), `now` and `local` (the time; `Date` is frozen at it), `fetch(url, {method, headers, body})` → `{status, ok, headers, text(), json()}`, `secret("token")` (a stand-in Rattleboard fills in only in a fetch's URL or headers: the script never sees the value), `hasSecret`, `hmac(algo, key, data)`, `store` (16 KB of JSON kept between runs), and `log`.
+- **It returns** text (laid out like a template, with colour codes), a card (`{text}`, `{characters: [[…]]}` or `{pages: [...]}`, with `color`, `align`, `link`, `priority`, `id`, `dwell`), `{items: [...]}` (shown like a feed: each new item once), or `null`. Since 0.13.0 a card can carry `dots`, a picture or clip for flip-dot boards drawn with `ctx.canvas()` and `ctx.clip()`; the manifest then says `"displays": ["flap", "dots"]`.
 - **The sandbox:** a fresh QuickJS runtime each run, 16 MB of memory, 250 ms of JavaScript (waiting for the network doesn't count), 15 s in all, at most 5 fetches of up to 2 MB, `https://` (or `http://` on your own network), no cookies. No `import`, `eval`, timers, files, environment or other plugins' data. Errors show in the source's settings and preview, with the last run's time and log.
 - `script` is the file next to the manifest: Import both files together (or drop both). A plugin link or the community directory fetches it from beside the manifest. A single-file plugin can carry its code in `"scriptInline"` instead.
 - Script plugins need no approval (unlike command plugins), and can be installed over the API. The 32-bit ARM image of Rattleboard Web doesn't run them; `/rattleboard/info` lists `"scripts"` in `features` where they run.

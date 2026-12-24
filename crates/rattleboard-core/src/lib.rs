@@ -7,6 +7,8 @@ pub mod boards;
 pub mod builtins;
 pub mod cards;
 pub mod community;
+pub mod dot_faces;
+pub mod dots;
 pub mod mcp;
 pub mod plugins;
 pub mod script;

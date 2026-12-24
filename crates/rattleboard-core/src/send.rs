@@ -124,15 +124,22 @@ pub async fn post(c: &reqwest::Client, b: &SavedBoard, key: &str, layout: &Grid,
     if b.kind == "cloud" {
         return vestaboard::write_cloud(c, key, layout).await;
     }
-    vestaboard::write_local(c, &b.host, key, &local_body(layout, tr)).await
+    // Pictures only go to boards that know them; everything else gets the characters.
+    if layout.dots.is_some() && b.kind == "rattleboard" && crate::boards::takes_dots(c, &b.host, key).await {
+        return vestaboard::write_local(c, &b.host, key, &local_body(layout, tr)).await;
+    }
+    vestaboard::write_local(c, &b.host, key, &local_body(&layout.plain(), tr)).await
 }
 
 pub fn local_body(layout: &Grid, tr: &Transition) -> Value {
-    if tr.classic() {
+    if tr.classic() && layout.dots.is_none() {
         return json!(layout);
     }
     let mut body = serde_json::Map::new();
     body.insert("characters".into(), json!(layout));
+    if let Some(d) = &layout.dots {
+        body.insert("dots".into(), d.to_json());
+    }
     tr.add_to(&mut body);
     Value::Object(body)
 }
@@ -153,12 +160,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn board(id: &str, rows: usize, cols: usize) -> SavedBoard {
-        SavedBoard { id: id.into(), name: id.to_uppercase(), kind: "rattleboard".into(), host: String::new(), rows, cols, adaptive: false }
+        SavedBoard { id: id.into(), name: id.to_uppercase(), kind: "rattleboard".into(), host: String::new(), rows, cols, adaptive: false, dots: false }
     }
 
     #[test]
     fn bodies() {
-        let g = vec![vec![1u8; 15]; 3];
+        let g: Grid = vec![vec![1u8; 15]; 3].into();
         assert_eq!(local_body(&g, &Transition::default()), json!(g));
         let col = Transition { strategy: "column".into(), step_interval_ms: 80, step_size: 2 };
         assert_eq!(local_body(&g, &col), json!({"characters": g, "strategy": "column", "step_interval_ms": 80, "step_size": 2}));
@@ -260,7 +267,7 @@ mod tests {
                 "TV".into()
             }
             fn current(&self) -> (Grid, Option<String>) {
-                (vec![], None)
+                (Grid::default(), None)
             }
             fn post(&self, g: Grid, _: Transition, _: Option<String>) -> String {
                 *self.0.lock().unwrap() = Some(g);
@@ -286,14 +293,14 @@ mod tests {
             (mk("offline", closed.to_string()), "k"),
         ];
         let c = vestaboard::client();
-        let grid = vec![vec![5u8; 15]; 3];
+        let grid: Grid = vec![vec![5u8; 15]; 3].into();
         let results = fan_out(boards, TIMEOUT, move |(b, key)| {
             let (c, grid) = (c.clone(), grid.clone());
             async move { post(&c, &b, key, &grid, &Transition::default()).await }
         })
         .await;
         assert!(results[0].1.is_ok());
-        assert_eq!(*tv.0.lock().unwrap(), Some(vec![vec![5u8; 15]; 3]));
+        assert_eq!(*tv.0.lock().unwrap(), Some(vec![vec![5u8; 15]; 3].into()));
         assert_eq!(results[1].1.as_ref().unwrap_err(), "Key was rejected");
         assert!(results[2].1.is_err());
         assert!(small.0.lock().unwrap().is_none());

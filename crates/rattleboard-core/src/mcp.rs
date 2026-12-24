@@ -962,7 +962,7 @@ mod tests {
     }
 
     async fn start_with(m: Mock) -> (Arc<Mock>, server::Handle, Http) {
-        let m = Arc::new(Mock { shown: Mutex::new(vec![vec![0; 22]; 6]), ..m });
+        let m = Arc::new(Mock { shown: Mutex::new(vec![vec![0; 22]; 6].into()), ..m });
         let old = m.old;
         let router = server::router(m.clone(), axum::Router::new());
         // An old Rattleboard: no /rattleboard/notify.
@@ -1259,7 +1259,7 @@ mod tests {
         b.wait = Duration::from_secs(10);
         let later = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(1200)).await;
-            server::serve(server::router(Arc::new(Mock { shown: Mutex::new(vec![vec![0; 22]; 6]), ..Default::default() }), axum::Router::new()), port, false).await.unwrap()
+            server::serve(server::router(Arc::new(Mock { shown: Mutex::new(vec![vec![0; 22]; 6].into()), ..Default::default() }), axum::Router::new()), port, false).await.unwrap()
         });
         let t = std::time::Instant::now();
         assert!(b.info().await.is_ok());
@@ -1305,7 +1305,7 @@ mod tests {
 
     #[test]
     fn decoding() {
-        let g = vec![vestaboard::parse("HI! 0-9 {63}{71}°")];
+        let g: Grid = vec![vestaboard::parse("HI! 0-9 {63}{71}°")].into();
         assert_eq!(grid_text(&g), ["HI! 0-9 {red}{filled}°"]);
     }
 }

@@ -1,5 +1,5 @@
 // Rattleboard Web's board: read-only, full screen, live. It shows what the server pushes
-// (Server-Sent Events) with the desktop's split-flap renderer, fitted to the window.
+// (Server-Sent Events) with the desktop's renderer (split flaps or flip dots), fitted to the window.
 // Tap for full screen; the screen is kept awake where the browser allows it; the pointer
 // hides when idle. The viewer token, when the board needs one, is in the URL fragment
 // (#v=...), which is never sent to the server; it's passed on as ?v= for the stream.
@@ -21,17 +21,10 @@
   let V = null;
 
   // The largest tile at which the whole board, frame included, fits the window with a
-  // comfortable margin (as the desktop's full screen; sizes follow split-flap.js).
+  // comfortable margin (as the desktop's full screen).
   function fitTile(rows, cols) {
-    const W = innerWidth, H = innerHeight, m = Math.max(16, Math.round(Math.min(W, H) * 0.06));
-    const fits = w => {
-      const h = Math.round(w * 1.42), pad = Math.max(22, Math.round(w * 1.15));
-      return cols * w + (cols - 1) * Math.max(2, Math.round(w * 0.17)) + 2 * pad <= W - 2 * m
-        && rows * h + (rows - 1) * Math.max(3, Math.round(w * 0.3)) + 2 * pad <= H - 2 * m;
-    };
-    let lo = 3, hi = 1000;
-    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(mid)) lo = mid; else hi = mid - 1; }
-    return lo;
+    const m = Math.max(16, Math.round(Math.min(innerWidth, innerHeight) * 0.06));
+    return RattleBoard.fitTile(V.kind, rows, cols, innerWidth - 2 * m, innerHeight - 2 * m, 3);
   }
 
   const fit = (g, rows, cols) => Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (g[r] && g[r][c]) || 0));
@@ -41,9 +34,12 @@
     const set = (k, v) => { if (sfb.getAttribute(k) !== String(v)) sfb.setAttribute(k, v); };
     root.dataset.finish = V.finish === 'white' ? 'white' : 'black';
     document.title = V.name || 'Rattleboard';
+    sound.textContent = V.kind === 'dots' ? 'Dot sound' : 'Flap sound';
     set('rows', V.rows); set('cols', V.cols); set('tile', fitTile(V.rows, V.cols));
     set('finish', V.finish); set('speed', 1);
     set('transition', JSON.stringify(V.transition || null));
+    set('display', V.kind || 'flap'); set('dotcolor', V.dotColor || 'yellow'); set('multi', !!V.dotMulti);
+    sfb.dots = V.dots;
     set('seq', V.seq); set('message', JSON.stringify(fit(V.display || [], V.rows, V.cols)));
     sfb.classList.add('on');
     // The credit sits in the margin fitTile leaves, so it never meets the frame.

@@ -60,6 +60,9 @@ pub struct Manifest {
     /// "newEachTime": run again once its card has been shown, so it's new the next time
     /// round (a joke, a quote) without ever changing while it's up
     pub new_each_time: bool,
+    /// "displays": what it's drawn for. Characters show on every board, so this only says
+    /// whether it has pictures for flip dots, and whether it's worth showing without them
+    pub displays: Displays,
     pub schedule: Option<Schedule>,
     pub settings: Vec<SettingSpec>,
     pub secrets: Vec<SecretSpec>,
@@ -677,7 +680,11 @@ pub fn parse(v: &Value, builtin: bool) -> Result<Manifest, String> {
     if new_each_time && !matches!(kind.as_str(), "script" | "json" | "command") {
         return Err("newEachTime is for script, json and command plugins".into());
     }
-    Ok(Manifest { id, name, description, kind, fetch, run, script, pick, card, alert, alert_words, max_items, dwell, every, new_each_time, schedule, settings, secrets, builtin, raw: v.clone() })
+    let displays = parse_displays(o.get("displays"))?;
+    if displays.dots && !matches!(kind.as_str(), "script" | "native") {
+        return Err("Only script plugins can draw dots; leave \"displays\" out and it shows as characters on every board".into());
+    }
+    Ok(Manifest { id, name, description, kind, fetch, run, script, pick, card, alert, alert_words, max_items, dwell, every, new_each_time, displays, schedule, settings, secrets, builtin, raw: v.clone() })
 }
 
 fn parse_sign(g: &Map<String, Value>) -> Result<Sign, String> {
@@ -1992,6 +1999,27 @@ pub async fn run_command(run: &Run) -> Result<Vec<u8>, String> {
     }
 }
 
+/// A manifest's "displays": ["flap"] (or nothing), ["flap", "dots"] or ["dots"].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Displays {
+    /// Draws pictures for flip-dot boards
+    pub dots: bool,
+    /// Only makes sense there: boards of flaps leave it out of the rotation
+    pub dots_only: bool,
+}
+
+pub fn parse_displays(v: Option<&Value>) -> Result<Displays, String> {
+    let bad = || "displays must be [\"flap\"], [\"dots\"] or [\"flap\", \"dots\"]".to_string();
+    match v {
+        None | Some(Value::Null) => Ok(Displays::default()),
+        Some(Value::Array(a)) if !a.is_empty() && a.iter().all(|d| d == "flap" || d == "dots") => {
+            let dots = a.iter().any(|d| d == "dots");
+            Ok(Displays { dots, dots_only: dots && !a.iter().any(|d| d == "flap") })
+        }
+        Some(_) => Err(bad()),
+    }
+}
+
 /// What's approved: a fingerprint of the whole manifest, so any change needs approving again.
 pub fn fingerprint(raw: &Value) -> String {
     hash(&[&serde_json::to_string(raw).unwrap_or_default()])
@@ -2004,11 +2032,12 @@ pub fn fingerprint(raw: &Value) -> String {
 /// and JSON URL are ordinary manifests whose settings fill in the address.
 pub fn builtins() -> Vec<Manifest> {
     let list = json!([
-        {"format": 1, "id": "rattleboard.clock", "name": "Clock", "kind": "native", "description": "The time: big digits with an hour bar, a time-of-day palette or rainbow digits; time and date; or a world clock",
+        {"format": 1, "id": "rattleboard.clock", "name": "Clock", "kind": "native", "description": "The time: big digits with an hour bar, a time-of-day palette or rainbow digits; time and date; a world clock; or, on a flip-dot board, a clock face with a moving second hand", "displays": ["flap", "dots"],
          "every": "1m", "dwell": "5m", "card": {"chip": "white"},
          "settings": [
             {"key": "style", "label": "Style", "type": "select", "default": "colour", "options": [
                 {"value": "colour", "label": "Colour (hour bar)"}, {"value": "daypart", "label": "Time of day"}, {"value": "playful", "label": "Playful"},
+                {"value": "analog", "label": "Analog (flip dots)"}, {"value": "orbit", "label": "Orbit (flip dots)"},
                 {"value": "big", "label": "Big time"}, {"value": "date", "label": "Time and date"}, {"value": "world", "label": "World clock"}]},
             {"key": "cities", "label": "Cities (world clock, up to 3)", "type": "text", "default": "Melbourne, London, New York"},
             {"key": "colour", "label": "Colour", "type": "select", "default": "playful", "options": [
@@ -2027,7 +2056,7 @@ pub fn builtins() -> Vec<Manifest> {
             {"key": "celebration", "label": "Celebration text", "type": "text", "default": ""},
             {"key": "colour", "label": "Colour", "type": "select", "default": "playful", "options": [
                 {"value": "playful", "label": "Playful"}, {"value": "accent", "label": "Accent"}, {"value": "off", "label": "Off"}]}]},
-        {"format": 1, "id": "rattleboard.weather", "name": "Weather", "kind": "native", "description": "Now and today from Open-Meteo, no key needed",
+        {"format": 1, "id": "rattleboard.weather", "name": "Weather", "kind": "native", "description": "Now and today from Open-Meteo, no key needed", "displays": ["flap", "dots"],
          "every": "15m", "dwell": "1m", "card": {"chip": "yellow"},
          "settings": [
             {"key": "city", "label": "City", "type": "text", "default": "Melbourne"},
@@ -2602,7 +2631,7 @@ mod tests {
         let d = parse_output(br#"{"text": "Build failed", "priority": "alert", "id": "b42"}"#);
         assert!(d.items[0].alert && d.items[0].title == "Build failed" && d.items[0].key == hash(&["b42"]));
         let d = parse_output(br#"{"characters": [[1,2,3]]}"#);
-        assert_eq!(d.items[0].characters, Some(vec![vec![1, 2, 3]]));
+        assert_eq!(d.items[0].characters, Some(vec![vec![1, 2, 3]].into()));
     }
 
     /// The 2 MB cap and the timeout, against a local server (plain HTTP is fine on loopback).

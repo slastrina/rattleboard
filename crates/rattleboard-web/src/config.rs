@@ -1,6 +1,6 @@
 //! Rattleboard Web's settings, all from the environment (see the README's Web section).
 
-use rattleboard_core::settings::{CUSTOM_COLS, CUSTOM_ROWS, DEFAULT_SERVER_PORT, PRESETS};
+use rattleboard_core::settings::{DOT_COLORS, CUSTOM_COLS, CUSTOM_ROWS, DEFAULT_SERVER_PORT, PRESETS};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +22,10 @@ pub struct Config {
     pub adaptive: bool,
     /// "black" | "white"
     pub finish: String,
+    /// "flap" | "dots"
+    pub display: String,
+    pub dot_color: String,
+    pub dot_multi: bool,
     pub viewers: Viewers,
     /// RATTLEBOARD_VIEWER_TOKEN, if set; otherwise one is generated into the data folder
     pub viewer_token: Option<String>,
@@ -81,6 +85,15 @@ impl Config {
             Some("white") => "white".to_string(),
             Some(f) => return Err(bad("RATTLEBOARD_FINISH", format!("use black or white, not \"{f}\""))),
         };
+        let display = match get("RATTLEBOARD_DISPLAY").map(|d| d.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("flap") => "flap".to_string(),
+            Some("dots") => "dots".to_string(),
+            Some(d) => return Err(bad("RATTLEBOARD_DISPLAY", format!("use flap or dots, not \"{d}\""))),
+        };
+        let dot_color = get("RATTLEBOARD_DOT_COLOR").map(|c| c.trim().to_ascii_lowercase()).unwrap_or_else(|| "yellow".into());
+        if !DOT_COLORS.contains(&dot_color.as_str()) {
+            return Err(bad("RATTLEBOARD_DOT_COLOR", format!("use {}, not \"{dot_color}\"", DOT_COLORS.join(", "))));
+        }
         let viewer_token = get("RATTLEBOARD_VIEWER_TOKEN").map(|t| t.trim().to_string());
         if viewer_token.as_ref().is_some_and(|t| t.len() < 16) {
             return Err("RATTLEBOARD_VIEWER_TOKEN must be at least 16 characters".into());
@@ -110,12 +123,19 @@ impl Config {
             cols,
             adaptive: get("RATTLEBOARD_ADAPTIVE").map(|v| flag(&v)).transpose().map_err(|e| bad("RATTLEBOARD_ADAPTIVE", e))?.unwrap_or(false),
             finish,
+            display,
+            dot_color,
+            dot_multi: get("RATTLEBOARD_DOT_MULTI").map(|v| flag(&v)).transpose().map_err(|e| bad("RATTLEBOARD_DOT_MULTI", e))?.unwrap_or(false),
             viewers,
             viewer_token,
             key,
             public_url,
             mdns: get("RATTLEBOARD_MDNS").map(|v| flag(&v)).transpose().map_err(|e| bad("RATTLEBOARD_MDNS", e))?.unwrap_or(false),
         })
+    }
+
+    pub fn dots(&self) -> bool {
+        self.display == "dots"
     }
 
     pub fn dims(&self) -> (usize, usize) {
@@ -161,6 +181,16 @@ mod tests {
         assert!(cfg(&[("RATTLEBOARD_COLS", "41")]).is_err());
         assert!(cfg(&[("RATTLEBOARD_SIZE", "flagship")]).is_err());
         assert_eq!(cfg(&[("RATTLEBOARD_SIZE", "custom"), ("RATTLEBOARD_ROWS", "5"), ("RATTLEBOARD_COLS", "20")]).unwrap().size_name(), "Custom 5×20");
+    }
+
+    #[test]
+    fn displays() {
+        let c = cfg(&[]).unwrap();
+        assert_eq!((c.dots(), c.dot_color.as_str(), c.dot_multi), (false, "yellow", false));
+        let c = cfg(&[("RATTLEBOARD_DISPLAY", "Dots"), ("RATTLEBOARD_DOT_COLOR", "white"), ("RATTLEBOARD_DOT_MULTI", "true")]).unwrap();
+        assert_eq!((c.dots(), c.dot_color.as_str(), c.dot_multi), (true, "white", true));
+        assert!(cfg(&[("RATTLEBOARD_DISPLAY", "led")]).is_err());
+        assert!(cfg(&[("RATTLEBOARD_DOT_COLOR", "pink")]).is_err());
     }
 
     #[test]

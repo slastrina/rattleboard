@@ -12,6 +12,7 @@ use rattleboard_core::{boards, plugins, secrets, send, sequence, server, setting
 pub(crate) use rattleboard_core::now_ms;
 
 use boards::SavedBoard;
+use rattleboard_core::dots::Dots;
 use sequence::Sequence;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -117,6 +118,20 @@ struct Runtime {
     /// Messages from outside waiting for the rotation's card that just popped up: the
     /// latest one's number (see `after_card`)
     waiting: u64,
+    /// The last picture asked about, and its key (working it out reads the whole picture)
+    dots_key: Mutex<Option<(Arc<Dots>, String)>>,
+}
+
+fn dots_key(last: &Mutex<Option<(Arc<Dots>, String)>>, d: &Arc<Dots>) -> String {
+    let mut last = last.lock().unwrap();
+    match &*last {
+        Some((have, key)) if Arc::ptr_eq(have, d) => key.clone(),
+        _ => {
+            let key = d.key();
+            *last = Some((d.clone(), key.clone()));
+            key
+        }
+    }
 }
 
 /// A timed notification showing (see `show_notice`).
@@ -226,6 +241,9 @@ struct Snapshot {
     rows: usize,
     cols: usize,
     display: Grid,
+    /// Changes with the picture that goes with `display`, which the board window asks for
+    /// itself (`board_dots`): it can be large, and this goes to every window all the time
+    dots_key: Option<String>,
     has_layout: bool,
     last_replay: Option<Grid>,
     transition: Transition,
@@ -348,7 +366,7 @@ fn profile_dir(dir: PathBuf) -> PathBuf {
 
 fn blank(s: &Settings) -> Grid {
     let (r, c) = s.dims();
-    vec![vec![0; c]; r]
+    vec![vec![0; c]; r].into()
 }
 
 fn snapshot(st: &AppState) -> Snapshot {
@@ -362,6 +380,7 @@ fn snapshot(st: &AppState) -> Snapshot {
         os: OS,
         version: env!("CARGO_PKG_VERSION"),
         link: if rt.display.is_some() { rt.display_link.clone() } else { rt.link.clone() },
+        dots_key: display.dots.as_ref().map(|d| dots_key(&rt.dots_key, d)),
         display,
         has_layout: rt.layout.is_some(),
         last_replay: rt.last_replay().map(|(grid, _)| grid.clone()),
@@ -454,7 +473,15 @@ async fn check(app: &AppHandle) -> Result<Grid, String> {
             Ok(vestaboard::demo(rows, cols, (secs / vestaboard::DEMO_EVERY_SECS) as usize))
         }
         "cloud" => vestaboard::read_cloud(&st.http, &token).await,
-        _ => vestaboard::read_local(&st.http, &host, &key).await,
+        _ => match vestaboard::read_local(&st.http, &host, &key).await {
+            Ok(r) if st.settings.lock().unwrap().dots() => {
+                // Another Rattleboard's picture, too (a Vestaboard just has none).
+                let have = st.rt.lock().unwrap().remote_layout.as_ref().and_then(|g| g.dots.clone());
+                let layout = boards::read_dots(&st.http, &vestaboard::base_url(&host, 7000), &key, r.layout, have.as_ref()).await;
+                Ok(vestaboard::Reading { layout, id: r.id })
+            }
+            r => r,
+        },
     };
 
     let reading = match res {
@@ -557,7 +584,7 @@ fn show_notice(app: &AppHandle, id: String, n: server::Notice) {
             None => (rt.layout.clone().unwrap_or_else(|| blank(&s)), rt.transition.clone(), rt.msg_id.clone(), rt.link.clone()),
         };
         rt.notice = Some(NoticeUp { id: id.clone(), back });
-        vestaboard::flip_ms(&from, &n.layout, &n.tr, s.speed)
+        rattleboard_core::dots::change_ms(s.dots(), &from, &n.layout, &n.tr, s.speed)
     };
     // Counted, like a sequence frame's hold, from when the flaps finish.
     let ms = flip + secs * 1000;
@@ -877,6 +904,10 @@ fn saver_view(st: &AppState) -> String {
         "cols": cols,
         "display": display,
         "finish": s.finish,
+        "kind": s.display,
+        "dotColor": s.dot_color,
+        "dotMulti": s.dot_multi,
+        "dots": if s.dots() { display.dots.clone() } else { None },
         "seq": rt.seq,
         "transition": rt.transition,
     })
@@ -1017,7 +1048,9 @@ fn sources_ctx(app: &AppHandle) -> sources::Ctx {
         None
     };
     st.sources.set_gap(s.hide_sec as i64 * 1000);
-    sources::Ctx { now: now_ms(), local: chrono::Local::now().naive_local(), paused, dims: s.dims() }
+    // Or a flip-dot board somewhere else that the sources show on.
+    let hub_dots = !s.dots() && sources_destinations(app).iter().any(|d| find_board(app, d).is_ok_and(|b| b.dots));
+    sources::Ctx { now: now_ms(), local: chrono::Local::now().naive_local(), paused, dims: s.dims(), dots: s.dots() || hub_dots }
 }
 
 /// The engine: fetches run in tasks of their own, so a slow feed never holds the rotation
@@ -1075,7 +1108,14 @@ fn run_actions(app: &AppHandle, actions: Vec<sources::Action>) {
                 for d in &dests {
                     if d == HERE {
                         let (rows, cols) = app.state::<AppState>().settings.lock().unwrap().dims();
-                        let layout = page_of(&card, page, rows, cols);
+                        let mut layout = page_of(&card, page, rows, cols);
+                        if !app.state::<AppState>().settings.lock().unwrap().dots() {
+                            layout.dots = None;
+                            // Only the picture moved on, for a flip-dot board elsewhere.
+                            if how == sources::How::Update && app.state::<AppState>().rt.lock().unwrap().layout.as_ref() == Some(&layout) {
+                                continue;
+                            }
+                        }
                         let shown = match how {
                             sources::How::Alert | sources::How::Message => Shown::Alert,
                             _ if card.is_mirror_rotation_card() => Shown::Mirror,
@@ -1328,7 +1368,8 @@ async fn source_preview(app: AppHandle, instance: String, refresh: Option<bool>)
     let e = app.state::<AppState>().sources.clone();
     let (pages, reason) = e.preview(&instance, &ctx, false, refresh.unwrap_or(false)).await.map_err(refused)?;
     let (fetches, fetched) = e.fetch_state(&instance);
-    Ok(json!({ "pages": pages, "reason": reason, "rows": ctx.dims.0, "cols": ctx.dims.1, "fetches": fetches, "fetched": fetched }))
+    let dots: Vec<_> = pages.iter().map(|p| &p.dots).collect();
+    Ok(json!({ "pages": pages, "dots": dots, "reason": reason, "rows": ctx.dims.0, "cols": ctx.dims.1, "fetches": fetches, "fetched": fetched }))
 }
 
 #[tauri::command]
@@ -1885,6 +1926,9 @@ impl server::Board for ApiBoard {
     fn adaptive(&self) -> bool {
         self.0.state::<AppState>().settings.lock().unwrap().adaptive
     }
+    fn dots(&self) -> bool {
+        self.0.state::<AppState>().settings.lock().unwrap().dots()
+    }
     fn name(&self) -> String {
         format!("Rattleboard ({})", self.0.state::<AppState>().device)
     }
@@ -2100,7 +2144,7 @@ async fn play(app: AppHandle, target: String, id: String, seq: Sequence, to: Opt
         }
         let wait_ms = match &to {
             None => {
-                let (from, speed) = {
+                let (from, speed, dots) = {
                     let s = st.settings.lock().unwrap().clone();
                     let rt = st.rt.lock().unwrap();
                     let from = match (&rt.display, &rt.layout) {
@@ -2109,9 +2153,9 @@ async fn play(app: AppHandle, target: String, id: String, seq: Sequence, to: Opt
                         (None, Some(l)) if *l != f.layout => l.clone(),
                         _ => blank(&s),
                     };
-                    (from, s.speed)
+                    (from, s.speed, s.dots())
                 };
-                let flip = vestaboard::flip_ms(&from, &f.layout, &f.tr, speed);
+                let flip = rattleboard_core::dots::change_ms(dots, &from, &f.layout, &f.tr, speed);
                 let (a, l, tr, mid, src, link) = (app.clone(), f.layout.clone(), f.tr.clone(), format!("{id}-{}", i + 1), src.clone(), f.link.clone());
                 let _ = app.run_on_main_thread(move || show_message(&a, l, Some(mid), &src, tr, link));
                 flip as f64 + f.hold * 1000.0
@@ -2120,8 +2164,8 @@ async fn play(app: AppHandle, target: String, id: String, seq: Sequence, to: Opt
                 if let Err(e) = send::post(&st.http, b, key, &f.layout, &f.tr).await {
                     return end_player(&app, &target, &id, Some(format!("{}: {e}", b.name)));
                 }
-                let from = prev.take().unwrap_or_else(|| vec![vec![0; b.cols]; b.rows]);
-                let flip = vestaboard::flip_ms(&from, &f.layout, &f.tr, 1.0);
+                let from = prev.take().unwrap_or_else(|| vec![vec![0; b.cols]; b.rows].into());
+                let flip = rattleboard_core::dots::change_ms(b.dots, &from, &f.layout, &f.tr, 1.0);
                 (flip as f64 + f.hold * 1000.0).max(b.min_hold() * 1000.0)
             }
         };
@@ -2238,7 +2282,7 @@ async fn add_board(app: AppHandle, host: String, key: String, name: String) -> R
     let p = boards::probe(&app.state::<AppState>().http, &host, &key).await?;
     let fallback = if p.kind == "rattleboard" { "Rattleboard" } else { "Board" };
     let name = Some(name.trim().to_string()).filter(|n| !n.is_empty()).or(p.name).unwrap_or_else(|| fallback.into());
-    let b = SavedBoard { id: boards::new_id(), name, kind: p.kind, host: p.host, rows: p.rows, cols: p.cols, adaptive: p.adaptive };
+    let b = SavedBoard { id: boards::new_id(), name, kind: p.kind, host: p.host, rows: p.rows, cols: p.cols, adaptive: p.adaptive, dots: p.dots };
     keep_board(&app, b, &key)
 }
 
@@ -2248,7 +2292,7 @@ async fn add_cloud_board(app: AppHandle, token: String, name: String) -> Result<
     let r = vestaboard::read_cloud(&app.state::<AppState>().http, &token).await?;
     let name = Some(name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Cloud board".into());
     let (rows, cols) = vestaboard::dims_of(&r.layout);
-    let b = SavedBoard { id: boards::new_id(), name, kind: "cloud".into(), host: String::new(), rows, cols, adaptive: false };
+    let b = SavedBoard { id: boards::new_id(), name, kind: "cloud".into(), host: String::new(), rows, cols, adaptive: false, dots: false };
     keep_board(&app, b, &token)
 }
 
@@ -2264,7 +2308,7 @@ fn read_pair_link(link: String) -> Result<Value, String> {
 async fn add_pair_link(app: AppHandle, link: String) -> Result<SavedBoard, String> {
     let l = boards::parse_pair(&link)?;
     let p = boards::probe(&app.state::<AppState>().http, &l.host, &l.key).await?;
-    let b = SavedBoard { id: boards::new_id(), name: l.name, kind: p.kind, host: p.host, rows: p.rows, cols: p.cols, adaptive: p.adaptive };
+    let b = SavedBoard { id: boards::new_id(), name: l.name, kind: p.kind, host: p.host, rows: p.rows, cols: p.cols, adaptive: p.adaptive, dots: p.dots };
     keep_board(&app, b, &l.key)
 }
 
@@ -2279,7 +2323,7 @@ async fn check_board(app: AppHandle, id: String) -> Result<SavedBoard, String> {
         (b.rows, b.cols) = vestaboard::dims_of(&r.layout);
     } else {
         let p = boards::probe(&http, &b.host, &key).await?;
-        (b.kind, b.rows, b.cols, b.adaptive) = (p.kind, p.rows, p.cols, p.adaptive);
+        (b.kind, b.rows, b.cols, b.adaptive, b.dots) = (p.kind, p.rows, p.cols, p.adaptive, p.dots);
     }
     let st = app.state::<AppState>();
     let changed = {
@@ -2494,6 +2538,7 @@ async fn start_on(app: AppHandle, via: String, id: String, sequence: Value) -> R
     let key = board_key(&app, &b.id);
     if b.kind == "rattleboard" {
         let http = app.state::<AppState>().http.clone();
+        let seq = if seq.has_dots() && !boards::takes_dots(&http, &b.host, &key).await { seq.clone().plain() } else { seq.clone() };
         let res = http
             .post(rattleboard_url(&b, "sequence"))
             .header("X-Vestaboard-Local-Api-Key", &key)
@@ -2686,6 +2731,13 @@ fn notify_request_access(app: AppHandle) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------- commands
+
+/// The picture on the board now, for flip dots.
+#[tauri::command]
+fn board_dots(st: State<AppState>) -> Option<Arc<Dots>> {
+    let rt = st.rt.lock().unwrap();
+    rt.display.as_ref().or(rt.layout.as_ref()).and_then(|g| g.dots.clone())
+}
 
 #[tauri::command]
 fn get_state(st: State<AppState>) -> Snapshot {
@@ -3198,6 +3250,7 @@ pub fn run() {
             open_window,
             close_window,
             finish_setup,
+            board_dots,
             quit,
             board_resize,
             board_hidden,

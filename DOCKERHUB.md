@@ -26,7 +26,7 @@ It also accepts the Vestaboard Local API request format, so existing scripts wor
 
 ## Settings
 
-Environment variables: `RATTLEBOARD_KEY`, `RATTLEBOARD_NAME`, `RATTLEBOARD_SIZE` (standard, compact, large, custom), `RATTLEBOARD_FINISH` (black, white), `RATTLEBOARD_VIEWERS` (open, token), `TZ`. The full table, the Home Assistant recipe, pairing and the Raspberry Pi guide are in the [README](https://github.com/slastrina/rattleboard#rattleboard-web-docker).
+Environment variables: `RATTLEBOARD_KEY`, `RATTLEBOARD_NAME`, `RATTLEBOARD_SIZE` (standard, compact, large, custom), `RATTLEBOARD_FINISH` (black, white), `RATTLEBOARD_DISPLAY` (flap, dots), `RATTLEBOARD_DOT_COLOR` (yellow, white, green, orange, red, blue), `RATTLEBOARD_DOT_MULTI`, `RATTLEBOARD_VIEWERS` (open, token), `TZ`. The full table, the Home Assistant recipe, pairing and the Raspberry Pi guide are in the [README](https://github.com/slastrina/rattleboard#rattleboard-web-docker).
 
 Also published as `ghcr.io/slastrina/rattleboard-web`. MIT licensed.
 

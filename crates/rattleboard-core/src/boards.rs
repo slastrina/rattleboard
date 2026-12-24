@@ -9,9 +9,11 @@
 //!   "cloud"        a real Vestaboard through cloud.vestaboard.com
 
 use crate::vestaboard::{self, dims_of, MAX_COLS, MAX_ROWS};
+use crate::dots::Dots;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const RATTLEBOARD_PORT: u16 = crate::settings::DEFAULT_SERVER_PORT;
@@ -31,6 +33,9 @@ pub struct SavedBoard {
     /// Shows each message at its own size (a Rattleboard desktop's "Match each message")
     #[serde(default)]
     pub adaptive: bool,
+    /// It shows flip dots, so sources send it pictures too
+    #[serde(default)]
+    pub dots: bool,
 }
 
 impl SavedBoard {
@@ -73,6 +78,7 @@ pub fn new_id() -> String {
 pub struct Probe {
     pub kind: String,
     pub adaptive: bool,
+    pub dots: bool,
     pub host: String,
     pub name: Option<String>,
     pub rows: usize,
@@ -117,7 +123,7 @@ pub async fn probe(c: &reqwest::Client, host: &str, key: &str) -> Result<Probe, 
                     let cols = (v["board"]["cols"].as_u64().unwrap_or(22) as usize).clamp(1, MAX_COLS);
                     let name = v["name"].as_str().map(str::to_string);
                     let adaptive = v["adaptive"].as_bool().unwrap_or(false);
-                    return Ok(Probe { kind: "rattleboard".into(), adaptive, host: addr, name, rows, cols });
+                    return Ok(Probe { kind: "rattleboard".into(), adaptive, dots: v["display"] == "dots", host: addr, name, rows, cols });
                 }
             }
         }
@@ -126,13 +132,38 @@ pub async fn probe(c: &reqwest::Client, host: &str, key: &str) -> Result<Probe, 
         match vestaboard::read_local(c, &addr, key).await {
             Ok(reading) => {
                 let (rows, cols) = dims_of(&reading.layout);
-                return Ok(Probe { kind: "local".into(), adaptive: false, host: addr, name: None, rows, cols });
+                return Ok(Probe { kind: "local".into(), adaptive: false, dots: false, host: addr, name: None, rows, cols });
             }
             Err(e) if e == "Key was rejected" => return Err(e),
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+/// Whether the board understands pictures ("dots" in a message). An older Rattleboard would
+/// ignore them, or refuse a large one.
+pub async fn takes_dots(c: &reqwest::Client, host: &str, key: &str) -> bool {
+    let url = format!("{}/rattleboard/info", vestaboard::base_url(host, RATTLEBOARD_PORT));
+    let Ok(res) = c.get(url).header("X-Vestaboard-Local-Api-Key", key).timeout(Duration::from_secs(4)).send().await else { return false };
+    res.json::<Value>().await.is_ok_and(|v| v["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "dots")))
+}
+
+/// Adds the picture a Rattleboard at `base` is showing to `layout`, just read from it. `have`
+/// is the last one read, which isn't fetched again. A board without pictures, or one whose
+/// message changed in between, leaves the characters as they are.
+pub async fn read_dots(c: &reqwest::Client, base: &str, key: &str, layout: vestaboard::Grid, have: Option<&Arc<Dots>>) -> vestaboard::Grid {
+    let url = format!("{base}/rattleboard/dots?have={}", have.map(|d| d.key()).unwrap_or_default());
+    let Ok(res) = c.get(url).header("X-Vestaboard-Local-Api-Key", key).send().await else { return layout };
+    if !res.status().is_success() {
+        return layout;
+    }
+    let Ok(v) = res.json::<Value>().await else { return layout };
+    if !vestaboard::grid(&v["characters"]).is_ok_and(|g| g == layout.plain()) {
+        return layout;
+    }
+    let dots = if v["same"] == true { have.cloned() } else { Dots::parse(&v["dots"]).ok().map(Arc::new) };
+    layout.with_dots(dots)
 }
 
 // ---------------------------------------------------------------- pair links
@@ -293,7 +324,7 @@ mod tests {
 
     #[test]
     fn holds() {
-        let b = |kind: &str| SavedBoard { id: "b".into(), name: "n".into(), kind: kind.into(), host: String::new(), rows: 6, cols: 22, adaptive: false };
+        let b = |kind: &str| SavedBoard { id: "b".into(), name: "n".into(), kind: kind.into(), host: String::new(), rows: 6, cols: 22, adaptive: false, dots: false };
         assert_eq!((b("cloud").min_hold(), b("local").min_hold(), b("rattleboard").min_hold()), (15.0, 5.0, 1.0));
         assert!(new_id().starts_with("b-") && new_id().len() == 14);
     }
@@ -319,7 +350,7 @@ mod tests {
                 "Rattleboard (TV)".into()
             }
             fn current(&self) -> (Grid, Option<String>) {
-                (vec![vec![0; 15]; 3], None)
+                (vec![vec![0; 15]; 3].into(), None)
             }
             fn post(&self, _: Grid, _: Transition, _: Option<String>) -> String {
                 "m".into()
@@ -336,7 +367,7 @@ mod tests {
         let c = vestaboard::client();
         let host = tv.addr.to_string();
         let p = probe(&c, &host, "tv-key").await.unwrap();
-        assert_eq!(p, Probe { kind: "rattleboard".into(), adaptive: false, host: host.clone(), name: Some("Rattleboard (TV)".into()), rows: 3, cols: 15 });
+        assert_eq!(p, Probe { kind: "rattleboard".into(), adaptive: false, dots: false, host: host.clone(), name: Some("Rattleboard (TV)".into()), rows: 3, cols: 15 });
         assert_eq!(probe(&c, &host, "wrong").await.unwrap_err(), "Key was rejected");
 
         // Only the Local API: like a real board, or a Rattleboard from before protocol v2.

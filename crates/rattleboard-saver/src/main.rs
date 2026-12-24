@@ -32,6 +32,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("saver.html", "text/html; charset=utf-8", include_bytes!("../../../src/saver.html")),
     ("saver.js", "text/javascript; charset=utf-8", include_bytes!("../../../src/saver.js")),
     ("shared/split-flap.js", "text/javascript; charset=utf-8", include_bytes!("../../../src/shared/split-flap.js")),
+    ("shared/flip-dot.js", "text/javascript; charset=utf-8", include_bytes!("../../../src/shared/flip-dot.js")),
     ("shared/base.css", "text/css; charset=utf-8", include_bytes!("../../../src/shared/base.css")),
     ("fonts/barlow-semi-condensed-500.woff2", "font/woff2", include_bytes!("../../../src/fonts/barlow-semi-condensed-500.woff2")),
     ("fonts/barlow-semi-condensed-600.woff2", "font/woff2", include_bytes!("../../../src/fonts/barlow-semi-condensed-600.woff2")),
@@ -306,6 +307,7 @@ mod tests {
     fn page_files() {
         assert_eq!(serve("/saver.html").status(), StatusCode::OK);
         assert_eq!(serve("/shared/split-flap.js").status(), StatusCode::OK);
+        assert_eq!(serve("/shared/flip-dot.js").status(), StatusCode::OK);
         assert_eq!(serve("/fonts/barlow-semi-condensed-600.woff2").status(), StatusCode::OK);
         assert_eq!(serve("/../secret").status(), StatusCode::NOT_FOUND);
         let html = String::from_utf8_lossy(FILES[0].2);

@@ -1,0 +1,38 @@
+{
+  "about": "ctx.board.dots is the board's size in dots, or null on a board of flaps.",
+  "expect": {
+    "output": {
+      "align": null,
+      "color": null,
+      "dwell": null,
+      "id": null,
+      "link": null,
+      "pages": [
+        {
+          "text": "{\"width\":90,\"height\":24}4"
+        }
+      ],
+      "priority": "ambient",
+      "type": "card"
+    }
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-board",
+  "script": "export default (ctx) => JSON.stringify(ctx.board.dots) + ctx.canvas(4, 2).width"
+}

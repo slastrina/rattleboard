@@ -9,11 +9,84 @@
 //!            -> {"currentMessage": {"layout": "[[...]]", "id": "..."}}
 //!            POST the same URL: {"characters": [[...]]}
 
+use crate::dots::Dots;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::sync::Arc;
 use std::time::Duration;
 
-pub type Grid = Vec<Vec<u8>>;
+/// A message: rows of character codes and, for flip-dot boards, the picture they show instead
+/// (see `dots.rs`). It reads and serializes as the rows alone, so everything that only knows
+/// characters (a Vestaboard, an older Rattleboard, the history) gets those; the picture goes
+/// wherever the message goes inside the app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    rows: Vec<Vec<u8>>,
+    pub dots: Option<Arc<Dots>>,
+}
+
+impl Grid {
+    pub fn with_dots(mut self, dots: Option<Arc<Dots>>) -> Grid {
+        self.dots = dots;
+        self
+    }
+
+    /// The characters alone.
+    pub fn plain(&self) -> Grid {
+        self.rows.clone().into()
+    }
+}
+
+impl From<Vec<Vec<u8>>> for Grid {
+    fn from(rows: Vec<Vec<u8>>) -> Grid {
+        Grid { rows, dots: None }
+    }
+}
+
+impl FromIterator<Vec<u8>> for Grid {
+    fn from_iter<T: IntoIterator<Item = Vec<u8>>>(it: T) -> Grid {
+        it.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl std::ops::Deref for Grid {
+    type Target = Vec<Vec<u8>>;
+    fn deref(&self) -> &Vec<Vec<u8>> {
+        &self.rows
+    }
+}
+
+impl std::ops::DerefMut for Grid {
+    fn deref_mut(&mut self) -> &mut Vec<Vec<u8>> {
+        &mut self.rows
+    }
+}
+
+impl<'a> IntoIterator for &'a Grid {
+    type Item = &'a Vec<u8>;
+    type IntoIter = std::slice::Iter<'a, Vec<u8>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.iter()
+    }
+}
+
+impl PartialEq<Vec<Vec<u8>>> for Grid {
+    fn eq(&self, other: &Vec<Vec<u8>>) -> bool {
+        self.rows == *other
+    }
+}
+
+impl Serialize for Grid {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.rows.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Grid {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Grid, D::Error> {
+        Vec::<Vec<u8>>::deserialize(d).map(Grid::from)
+    }
+}
 
 /// Boards come in any size up to this; the presets are Standard 6×22, Compact 3×15 and Large 8×30.
 pub const MAX_ROWS: usize = 12;
@@ -30,7 +103,8 @@ pub fn dims_of(g: &Grid) -> (usize, usize) {
 /// blank row or column goes after the content, and an odd extra one cropped comes off the start.
 pub fn fit_center(g: &Grid, rows: usize, cols: usize) -> Grid {
     let (gr, gc) = (g.len(), g.first().map(|r| r.len()).unwrap_or(0));
-    let mut out = vec![vec![0u8; cols]; rows];
+    // A picture goes along as it is: the renderer centres it the same way.
+    let mut out = Grid::from(vec![vec![0u8; cols]; rows]).with_dots(g.dots.clone());
     // Offsets into the board (pad) or into the grid (crop).
     let (pr, sr) = if gr <= rows { ((rows - gr) / 2, 0) } else { (0, (gr - rows).div_ceil(2)) };
     let (pc, sc) = if gc <= cols { ((cols - gc) / 2, 0) } else { (0, (gc - cols).div_ceil(2)) };
@@ -258,7 +332,7 @@ const PRESETS: [(&[&str], &[&str], bool); 5] = [
 ];
 pub const DEMO_EVERY_SECS: u64 = 20;
 
-fn code(ch: char) -> u8 {
+pub(crate) fn code(ch: char) -> u8 {
     const SYM: [(char, u8); 20] = [
         ('!', 37), ('@', 38), ('#', 39), ('$', 40), ('(', 41), (')', 42), ('-', 44), ('+', 46), ('&', 47), ('=', 48),
         (';', 49), (':', 50), ('\'', 52), ('"', 53), ('%', 54), (',', 55), ('.', 56), ('/', 59), ('?', 60), ('°', 62),
@@ -353,7 +427,7 @@ pub fn fits(text: &str, rows: usize, cols: usize) -> bool {
 /// Puts lines on a rows×cols board, centred vertically, and centred or left-aligned
 /// across. Lines past the last row are dropped.
 pub fn place(lines: &[Vec<u8>], rows: usize, cols: usize, left: bool) -> Grid {
-    let mut g = vec![vec![0u8; cols]; rows];
+    let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
     let lines = &lines[..lines.len().min(rows)];
     let top = (rows - lines.len()) / 2;
     for (i, ln) in lines.iter().enumerate() {
@@ -368,7 +442,7 @@ pub fn place(lines: &[Vec<u8>], rows: usize, cols: usize, left: bool) -> Grid {
 /// It may be any size within that; callers centre it on their board with `fit_center`.
 pub fn posted_grid(v: &Value) -> Result<Grid, String> {
     let rows = v.as_array().ok_or("Expected an array of rows")?;
-    let mut g: Grid = vec![];
+    let mut g = Grid::default();
     for r in rows {
         let cells = r.as_array().ok_or("Each row must be an array")?;
         let mut row = vec![];
@@ -395,7 +469,7 @@ pub fn posted_grid(v: &Value) -> Result<Grid, String> {
 pub fn demo(rows: usize, cols: usize, idx: usize) -> Reading {
     let (long, short, rainbow) = PRESETS[idx % PRESETS.len()];
     let lines: Vec<&str> = if rows >= long.len() && cols >= 22 { long.to_vec() } else { short.iter().take(rows).cloned().collect() };
-    let mut g = vec![vec![0u8; cols]; rows];
+    let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
     let put = |g: &mut Grid, r: usize, ln: &str| {
         let c: Vec<u8> = parse(ln).into_iter().take(cols).collect();
         let st = (cols - c.len()) / 2;
@@ -491,7 +565,7 @@ mod demo_tests {
 
     #[test]
     fn centring() {
-        let small = vec![vec![1u8; 15]; 3];
+        let small: Grid = vec![vec![1u8; 15]; 3].into();
         let g = fit_center(&small, 6, 22);
         assert_eq!((g.len(), g[0].len()), (6, 22));
         assert_eq!((g[0].clone(), g[1][2], g[1][3], g[3][17], g[3][18], g[4][4]), (vec![0; 22], 0, 1, 1, 0, 0));
@@ -501,11 +575,11 @@ mod demo_tests {
         assert_eq!((g.len(), g[0].len(), g[0][0]), (6, 22, big[1][4]));
         assert_eq!(fit_center(&big, 8, 30), big);
         // Odd differences: the extra blank goes after the content; the extra crop off the start.
-        let g = fit_center(&vec![vec![1u8; 2]; 1], 2, 5);
+        let g = fit_center(&vec![vec![1u8; 2]; 1].into(), 2, 5);
         assert_eq!(g, vec![vec![0, 1, 1, 0, 0], vec![0; 5]]);
-        let wide: Grid = vec![(1..=5).collect(), (6..=10).collect()];
+        let wide: Grid = vec![(1..=5).collect(), (6..=10).collect()].into();
         assert_eq!(fit_center(&wide, 1, 2), vec![vec![8, 9]]);
-        let tall: Grid = vec![vec![1], vec![2], vec![3]];
+        let tall: Grid = vec![vec![1], vec![2], vec![3]].into();
         assert_eq!(fit_center(&tall, 2, 1), vec![vec![2], vec![3]]);
         assert_eq!(dims_of(&big), (8, 30));
     }
@@ -564,6 +638,18 @@ impl Transition {
         t.step_interval_ms = num("step_interval_ms", 5000, 120)?;
         t.step_size = num("step_size", 40, 1)?;
         Ok(t)
+    }
+
+    /// When the last tile starts on a rows×cols board, in ms; None for classic.
+    pub fn last_start(&self, rows: usize, cols: usize) -> Option<f64> {
+        if self.classic() || rows == 0 || cols == 0 {
+            return None;
+        }
+        let last = match self.strategy.as_str() {
+            "random" => (rows * cols - 1) / self.step_size.max(1) as usize,
+            _ => (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))).filter_map(|(r, c)| self.group(r, c, cols)).max().unwrap_or(0),
+        };
+        Some(last as f64 * self.step_interval_ms as f64)
     }
 
     /// The step a tile starts on, as in split-flap.js; None for classic and random,
@@ -659,7 +745,7 @@ mod transition_tests {
 
     #[test]
     fn timing() {
-        let blank = vec![vec![0u8; 22]; 6];
+        let blank: Grid = vec![vec![0u8; 22]; 6].into();
         assert_eq!(flip_ms(&blank, &blank, &Transition::default(), 1.0), 0);
         let mut a = blank.clone();
         a[0][0] = 1;
@@ -675,6 +761,6 @@ mod transition_tests {
         // colour chips sit at the end of the drum
         assert_eq!(drum_index(71), DRUM_LEN - 1);
         assert_eq!(drum_index(62), 56);
-        assert!(flip_ms(&vec![vec![0u8; 15]; 3], &a, &col, 1.0) > 0);
+        assert!(flip_ms(&vec![vec![0u8; 15]; 3].into(), &a, &col, 1.0) > 0);
     }
 }

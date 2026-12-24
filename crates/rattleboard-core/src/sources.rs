@@ -415,6 +415,7 @@ pub struct ScriptJob {
     secret_keys: Vec<String>,
     instance: String,
     dims: (usize, usize),
+    dots: bool,
 }
 
 /// A script's last run, for Settings: when, how long, its log, and how it failed.
@@ -437,7 +438,8 @@ pub enum Job {
     Weather(Map<String, Value>),
     Zones(Vec<String>),
     /// Another board's current message: the mirror's settings and its instance (for the key)
-    Mirror(Map<String, Value>, String),
+    /// and whether to bring its picture
+    Mirror(Map<String, Value>, String, bool),
 }
 
 #[derive(Default, Clone)]
@@ -546,6 +548,8 @@ pub struct Ctx {
     pub paused: Option<String>,
     /// This board's size
     pub dims: (usize, usize),
+    /// It shows flip dots (or drives a board that does), so cards bring their pictures
+    pub dots: bool,
 }
 
 impl Ctx {
@@ -580,6 +584,7 @@ struct Inner {
     stores: HashMap<String, Map<String, Value>>,
     /// This board's size, as the rotation last saw it (a script's ctx.board)
     dims: (usize, usize),
+    dots: bool,
     /// What this board's own sources put up in the last hour (hashes of each page, when, and
     /// whether it was the rotation's): a mirror ignores a board that's only showing it what
     /// it showed itself.
@@ -691,6 +696,7 @@ impl Engine {
                 commands: true,
                 stores: store_path(&paths).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
                 dims: (6, 22),
+                dots: false,
                 echo: VecDeque::new(),
                 gap: DEFAULT_GAP_MS,
                 busy_since: None,
@@ -1197,7 +1203,7 @@ impl Engine {
             if !Self::approved(&i, &p) {
                 continue;
             }
-            let job = job_for(&x, &p, i.dims);
+            let job = job_for(&x, &p, i.dims, i.dots);
             let Some(job) = job else { continue };
             let f = i.feeds.entry(x.id.clone()).or_default();
             if f.busy || f.next_at > now {
@@ -1242,7 +1248,7 @@ impl Engine {
             Job::Command(run) => plugins::run_command(&run).await.map(|out| plugins::parse_output(&out)),
             Job::Weather(settings) => builtins::weather(&self.http, &settings).await,
             Job::Zones(cities) => builtins::zones(&self.http, &cities).await,
-            Job::Mirror(settings, instance) => builtins::mirror(&self.http, &settings, &self.secret(&instance, "key")).await,
+            Job::Mirror(settings, instance, dots) => builtins::mirror(&self.http, &settings, &self.secret(&instance, "key"), dots).await,
         }
     }
 
@@ -1252,7 +1258,7 @@ impl Engine {
         if !script::SUPPORTED {
             return Err(script::UNSUPPORTED.into());
         }
-        let ScriptJob { source, hosts, name, settings, secret_keys, instance, dims } = job;
+        let ScriptJob { source, hosts, name, settings, secret_keys, instance, dims, dots } = job;
         let secrets: HashMap<String, String> = secret_keys.iter().map(|k| (k.clone(), self.secret(&instance, k))).collect();
         let store = self.inner.lock().unwrap().stores.get(&instance).cloned().unwrap_or_default();
         let utc = chrono::DateTime::from_timestamp_millis(now).map(|d| d.naive_utc()).unwrap_or(local);
@@ -1262,6 +1268,7 @@ impl Engine {
             utc_offset: ((local - utc).num_seconds() as f64 / 60.0).round() as i64,
             rows: dims.0,
             cols: dims.1,
+            dots,
             name,
             settings,
             declared: secret_keys,
@@ -1400,7 +1407,7 @@ impl Engine {
     pub fn fetch_state(&self, instance: &str) -> (bool, Option<i64>) {
         let i = self.inner.lock().unwrap();
         let fetches = i.config.rotation.iter().find(|x| x.id == instance)
-            .and_then(|x| i.plugins.iter().find(|p| p.id == x.plugin).map(|p| job_for(x, p, i.dims).is_some()))
+            .and_then(|x| i.plugins.iter().find(|p| p.id == x.plugin).map(|p| job_for(x, p, i.dims, i.dots).is_some()))
             .unwrap_or(false);
         (fetches, i.feeds.get(instance).and_then(|f| f.fetched))
     }
@@ -1422,7 +1429,7 @@ impl Engine {
             let feed = i.feeds.get(instance);
             let has = feed.is_some_and(|f| f.data.is_some());
             let recent = feed.and_then(|f| f.fetched).is_some_and(|t| (ctx.now - t).abs() < REFRESH_FLOOR_MS);
-            let job = job_for(&x, &p, ctx.dims);
+            let job = job_for(&x, &p, ctx.dims, ctx.dots);
             (x, p, job, !has || (refresh && !recent))
         };
         if let (Some(job), true) = (job, fetch) {
@@ -1458,6 +1465,18 @@ impl Engine {
         let out = {
             let mut guard = self.inner.lock().unwrap();
             guard.dims = ctx.dims;
+            if guard.dots != ctx.dots {
+                // The board turned into the other kind: scripts draw for it straight away.
+                guard.dots = ctx.dots;
+                let i = &mut *guard;
+                for x in &i.config.rotation {
+                    if i.plugins.iter().any(|p| p.id == x.plugin && p.kind == "script" && p.displays.dots) {
+                        if let Some(f) = i.feeds.get_mut(&x.id) {
+                            f.next_at = ctx.now;
+                        }
+                    }
+                }
+            }
             let out = tick(&mut guard, ctx);
             let i = &mut *guard;
             i.status = Status {
@@ -1527,7 +1546,7 @@ fn keep(x: &Instance, it: &Item) -> bool {
     (x.include.is_empty() || mentions(it, x.include.iter())) && !mentions(it, x.exclude.iter())
 }
 
-fn job_for(x: &Instance, p: &Manifest, dims: (usize, usize)) -> Option<Job> {
+fn job_for(x: &Instance, p: &Manifest, dims: (usize, usize), dots: bool) -> Option<Job> {
     match (p.kind.as_str(), p.id.as_str()) {
         ("command", _) => p.run.clone().map(Job::Command),
         ("script", _) => p.script.as_ref().map(|s| {
@@ -1539,10 +1558,11 @@ fn job_for(x: &Instance, p: &Manifest, dims: (usize, usize)) -> Option<Job> {
                 secret_keys: p.secrets.iter().map(|s| s.key.clone()).collect(),
                 instance: x.id.clone(),
                 dims,
+                dots,
             }))
         }),
         ("native", builtins::WEATHER) => Some(Job::Weather(x.settings.clone())),
-        ("native", builtins::MIRROR) => Some(Job::Mirror(x.settings.clone(), x.id.clone())),
+        ("native", builtins::MIRROR) => Some(Job::Mirror(x.settings.clone(), x.id.clone(), dots)),
         ("native", builtins::CLOCK) if x.settings.get("style").and_then(|s| s.as_str()) == Some("world") => Some(Job::Zones(builtins::cities(&x.settings))),
         ("rss" | "json" | "ical", _) => {
             let f = p.fetch.as_ref()?;
@@ -1655,6 +1675,14 @@ fn when(it: &Item, now: i64, clock24: bool) -> String {
 /// `skip` passes over that many queued feed items (Up next looking ahead). `any` (a preview)
 /// shows a feed's newest item even when it has been shown already.
 fn card_for(i: &Inner, x: &Instance, p: &Manifest, ctx: &Ctx, skip: usize, any: bool) -> Option<Card> {
+    let mut c = card_with_dots(i, x, p, ctx, skip, any)?;
+    if !ctx.dots {
+        c.face = c.face.flat();
+    }
+    Some(c)
+}
+
+fn card_with_dots(i: &Inner, x: &Instance, p: &Manifest, ctx: &Ctx, skip: usize, any: bool) -> Option<Card> {
     let clock24 = i.config.clock24;
     let chip = chip_of(x, p);
     let feed = i.feeds.get(&x.id);
@@ -1768,6 +1796,9 @@ fn candidates(i: &Inner, ctx: &Ctx, taken: &HashMap<String, usize>) -> Vec<(Inst
         .filter(|x| x.enabled)
         .filter_map(|x| {
             let p = i.plugins.iter().find(|p| p.id == x.plugin)?;
+            if p.displays.dots_only && !ctx.dots {
+                return None;
+            }
             if !Engine::approved(i, p) || x.schedule.as_ref().or(p.schedule.as_ref()).is_some_and(|s| !s.active(ctx.local)) {
                 return None;
             }
@@ -1831,7 +1862,10 @@ fn flips_in_hour(flips: &VecDeque<i64>, now: i64) -> usize {
     flips.iter().filter(|&&t| t > now - HOUR_MS).count()
 }
 
-fn show(i: &mut Inner, card: Card, how: How, ctx: &Ctx, page_ms: i64, total_ms: Option<i64>) -> Action {
+fn show(i: &mut Inner, mut card: Card, how: How, ctx: &Ctx, page_ms: i64, total_ms: Option<i64>) -> Action {
+    if !ctx.dots {
+        card.face = card.face.flat();
+    }
     let pages = card.face.render(ctx.dims.0, ctx.dims.1).len().max(1);
     i.seen.mark(&card.instance.clone(), &card.seen, ctx.now);
     for k in &card.seen {
@@ -2082,7 +2116,7 @@ fn tick(i: &mut Inner, ctx: &Ctx) -> Vec<Action> {
             let s = i.showing.as_mut().unwrap();
             if let Some(c) = fresh {
                 let page = s.page;
-                if c.face.render(ctx.dims.0, ctx.dims.1) != s.card.face.render(ctx.dims.0, ctx.dims.1) {
+                if c.face != s.card.face && c.face.render(ctx.dims.0, ctx.dims.1) != s.card.face.render(ctx.dims.0, ctx.dims.1) {
                     s.card = c.clone();
                     let ambient = s.how != How::Alert;
                     note_shown(i, &c, ctx, ambient);
@@ -2445,7 +2479,7 @@ pub mod tests {
             async move {
                 let (_, job) = e.inner.lock().unwrap().config.rotation.iter().find(|x| x.id == id).map(|x| {
                     let p = plugins::builtins().into_iter().find(|p| p.id == x.plugin).unwrap();
-                    (x.id.clone(), job_for(x, &p, (6, 22)).unwrap())
+                    (x.id.clone(), job_for(x, &p, (6, 22), false).unwrap())
                 }).unwrap();
                 let c = ctx(n);
                 let r = e.run_job(job, c.local, c.now).await;
@@ -2459,7 +2493,7 @@ pub mod tests {
         let (e2, _) = engine("mirror-first");
         let id2 = e2.add(builtins::MIRROR, Some(&json!({ "address": addr }))).unwrap();
         e2.set_secrets(&id2, &json!({"key": "k1"})).unwrap();
-        let job2 = || { let i = e2.inner.lock().unwrap(); let x = i.config.rotation.iter().find(|x| x.id == id2).unwrap().clone(); let p = i.plugins.iter().find(|p| p.id == x.plugin).unwrap().clone(); job_for(&x, &p, (6, 22)).unwrap() };
+        let job2 = || { let i = e2.inner.lock().unwrap(); let x = i.config.rotation.iter().find(|x| x.id == id2).unwrap().clone(); let p = i.plugins.iter().find(|p| p.id == x.plugin).unwrap().clone(); job_for(&x, &p, (6, 22), false).unwrap() };
         *NOW.lock().unwrap() = ("12:00".into(), false, true);
         let c = ctx(0);
         let r = e2.run_job(job2(), c.local, c.now).await;
@@ -2541,6 +2575,39 @@ pub mod tests {
         assert!(!e.rotation_card(&crate::vestaboard::text_layout("SOMETHING ELSE", 6, 22)));
     }
 
+    /// On flip dots the clock and scripts bring pictures; on flaps the same cards are plain,
+    /// and plugins made only for dots are left out.
+    #[test]
+    fn dots_only_where_they_show() {
+        let (e, _) = engine("dots");
+        e.put_rotation(&json!([{"id": "c", "plugin": "rattleboard.clock", "settings": {"style": "analog"}}]), false).unwrap();
+        let card = |c: &Ctx| match e.tick(c).into_iter().next() {
+            Some(Action::Show { card, .. }) => card.face.render(6, 22).remove(0),
+            a => panic!("{a:?}"),
+        };
+        assert!(card(&ctx(0)).dots.is_none());
+        // Every minute the time moves on, and only on dots does the picture.
+        let dots = |m| Ctx { dots: true, ..ctx(m) };
+        let g = card(&dots(1));
+        assert_eq!(g.dots.as_ref().map(|d| (d.width, d.height, d.frames.len(), d.sync)), Some((132, 48, 60, true)));
+        assert!(g.iter().flatten().any(|c| *c != 0), "with characters under it");
+
+        let mut only = json!({"format": 1, "id": "com.example.dots", "name": "Dots", "kind": "script", "displays": ["dots"], "hosts": [], "script": "script.js"});
+        crate::script::inline(&mut only, b"export default () => 'HI'").unwrap();
+        let m = plugins::parse(&only, false).unwrap();
+        assert!(m.displays.dots && m.displays.dots_only);
+        assert!(plugins::parse(&json!({"format": 1, "id": "com.example.a", "name": "A", "kind": "rss", "displays": ["dots"], "fetch": {"url": "https://example.com/a"}}), false).is_err());
+        assert!(plugins::parse_displays(Some(&json!(["led"]))).is_err());
+        assert!(plugins::parse_displays(Some(&json!([]))).is_err());
+        assert_eq!(plugins::parse_displays(Some(&json!(["flap"]))).unwrap(), plugins::Displays::default());
+        e.install(&only, false).unwrap();
+        e.put_rotation(&json!([{"id": "d", "plugin": "com.example.dots"}]), false).unwrap();
+        e.store("d", Ok(Data { items: vec![Item { key: "a".into(), title: "HI".into(), ..Default::default() }], single: true }), 0);
+        let shows = |c: &Ctx| e.tick(c).iter().any(|a| matches!(a, Action::Show { .. }));
+        assert!(!shows(&ctx(5)));
+        assert!(shows(&dots(10)));
+    }
+
     #[test]
     fn mirror_settings() {
         let s = |v: Value| v.as_object().unwrap().clone();
@@ -2556,7 +2623,7 @@ pub mod tests {
         // 2026-10-19 (a Monday) 12:00 local, plus `min` minutes; local time is taken as UTC here
         let base = NaiveDate::from_ymd_opt(2026, 10, 19).unwrap().and_hms_opt(12, 0, 0).unwrap();
         let local = base + chrono::Duration::minutes(min);
-        Ctx { now: local.and_utc().timestamp_millis(), local, paused: None, dims: (6, 22) }
+        Ctx { now: local.and_utc().timestamp_millis(), local, paused: None, dims: (6, 22), dots: false }
     }
 
     fn at(c: &Ctx, secs: i64) -> Ctx {

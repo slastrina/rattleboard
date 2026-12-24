@@ -16,6 +16,7 @@
 //! desktop's "Match each message") shows every layout at its own size.
 //!
 //! Rattleboard-only (protocol v2 and up):
+//!   GET    /rattleboard/dots      -> {"characters", "key", "dots": {...} | null}; ?have=<key> leaves out one you have
 //!   GET    /rattleboard/info      -> {"app": "rattleboard", "protocol": 2, ...}
 //!   POST   /rattleboard/sequence  {"name", "loop", "frames": [...]}  -> 201
 //!   GET    /rattleboard/sequence  -> {"running": true, "frame": 2, ...} or {"running": false}
@@ -73,7 +74,9 @@ impl Drop for Handle {
 /// 3: sources and plugins (2 added sequences and transitions)
 pub const PROTOCOL: u32 = 3;
 const BODY_LIMIT: usize = 64 * 1024;
-const SEQUENCE_BODY_LIMIT: usize = 256 * 1024;
+/// A message may carry a picture (dots::MAX_ENCODED), a sequence several.
+const MESSAGE_BODY_LIMIT: usize = 512 * 1024;
+const SEQUENCE_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 #[cfg(target_os = "macos")]
 pub const PLATFORM: &str = "macos";
@@ -179,6 +182,10 @@ pub trait Board: Send + Sync + 'static {
     fn dims(&self) -> (usize, usize);
     /// Shows each message at its own size instead of centring it on `dims`
     fn adaptive(&self) -> bool;
+    /// Shows flip dots rather than flaps
+    fn dots(&self) -> bool {
+        false
+    }
     fn name(&self) -> String;
     fn current(&self) -> (Grid, Option<String>);
     /// A normal message, with the web address a click on the board opens, if any (already
@@ -248,8 +255,9 @@ pub async fn start(board: std::sync::Arc<dyn Board>, port: u16, lan: bool) -> Re
 pub fn router(board: std::sync::Arc<dyn Board>, extra: Router) -> Router {
     let ctx = Ctx { board };
     Router::new()
-        .route("/local-api/message", get(local_get).post(post).options(preflight))
-        .route("/", get(cloud_get).post(post).options(preflight))
+        .route("/local-api/message", get(local_get).post(post).options(preflight).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
+        .route("/", get(cloud_get).post(post).options(preflight).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
+        .route("/rattleboard/dots", get(dots_get).options(preflight))
         .route("/rattleboard/info", get(info).options(preflight))
         .route(
             "/rattleboard/sequence",
@@ -259,7 +267,7 @@ pub fn router(board: std::sync::Arc<dyn Board>, extra: Router) -> Router {
                 .options(preflight)
                 .layer(DefaultBodyLimit::max(SEQUENCE_BODY_LIMIT)),
         )
-        .route("/rattleboard/notify", routing::post(notify_post).options(preflight))
+        .route("/rattleboard/notify", routing::post(notify_post).options(preflight).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
         .route("/rattleboard/sources", get(sources_get).options(preflight))
         .route("/rattleboard/sources/rotation", routing::put(rotation_put).options(preflight))
         .route("/rattleboard/sources/plugins", routing::post(plugin_post).options(preflight))
@@ -269,7 +277,7 @@ pub fn router(board: std::sync::Arc<dyn Board>, extra: Router) -> Router {
         .route("/rattleboard/sources/upnext", get(upnext_get).options(preflight))
         .route("/rattleboard/sources/next", routing::post(next_post).options(preflight))
         .route("/rattleboard/boards", get(boards_get).options(preflight))
-        .route("/rattleboard/send", routing::post(send_post).options(preflight))
+        .route("/rattleboard/send", routing::post(send_post).options(preflight).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)))
         .route("/mcp", routing::post(mcp_post).get(mcp_other).delete(mcp_other).options(preflight))
         .with_state(ctx)
         .merge(extra)
@@ -345,6 +353,22 @@ async fn local_get(State(ctx): State<Ctx>, h: HeaderMap) -> Response {
     }
     let layout = ctx.board.current().0;
     mirrored_mark(&ctx, &layout, Json(&layout).into_response())
+}
+
+/// What's on the board with its picture, for another flip-dot board following this one.
+/// `?have=<key>`: the picture the caller has already, which isn't sent again.
+async fn dots_get(State(ctx): State<Ctx>, h: HeaderMap, RawQuery(q): RawQuery) -> Response {
+    if !authorized(&ctx, &h) {
+        return err(StatusCode::UNAUTHORIZED, "Missing or wrong API key");
+    }
+    let q = q.unwrap_or_default();
+    let have = q.split('&').find_map(|kv| kv.strip_prefix("have=")).unwrap_or("");
+    let layout = ctx.board.current().0;
+    let key = layout.dots.as_ref().map(|d| d.key()).unwrap_or_default();
+    if !key.is_empty() && key == have {
+        return Json(json!({ "characters": layout, "key": key, "same": true })).into_response();
+    }
+    Json(json!({ "characters": layout, "key": key, "dots": layout.dots })).into_response()
 }
 
 /// Marks the current message as a mirror of another board's, or as the rotation's own card
@@ -424,7 +448,7 @@ pub fn message(v: &Value, (rows, cols): (usize, usize), adaptive: bool) -> Resul
     match v {
         Value::Array(_) => Ok((fit(vestaboard::posted_grid(v)?), Transition::default())),
         Value::Object(o) => {
-            let layout = match (o.get("characters"), o.get("text")) {
+            let mut layout = match (o.get("characters"), o.get("text")) {
                 (Some(c), _) => fit(vestaboard::posted_grid(c)?),
                 (None, Some(Value::String(t))) => {
                     let hint = size_hint(o)?;
@@ -433,6 +457,9 @@ pub fn message(v: &Value, (rows, cols): (usize, usize), adaptive: bool) -> Resul
                 }
                 _ => return Err(HOW.into()),
             };
+            if let Some(d) = o.get("dots").filter(|d| !d.is_null()) {
+                layout.dots = Some(Arc::new(crate::dots::Dots::parse(d)?));
+            }
             Ok((layout, Transition::parse(o)?))
         }
         _ => Err(HOW.into()),
@@ -478,13 +505,14 @@ async fn info(State(ctx): State<Ctx>, h: HeaderMap) -> Response {
         "name": ctx.board.name(),
         "board": { "rows": rows, "cols": cols },
         "adaptive": ctx.board.adaptive(),
+        "display": if ctx.board.dots() { "dots" } else { "flap" },
         "features": features(&ctx),
     }))
     .into_response()
 }
 
 fn features(ctx: &Ctx) -> Vec<&'static str> {
-    let mut f = vec!["sequence", "strategy", "notify"];
+    let mut f = vec!["sequence", "strategy", "notify", "dots"];
     if ctx.board.sources().is_some() {
         f.push("sources");
         // Script plugins run here (not on 32-bit ARM builds of Rattleboard Web).
@@ -581,7 +609,7 @@ async fn preview_get(State(ctx): State<Ctx>, h: HeaderMap, Path(id): Path<String
     };
     let Some(c) = ctx.board.sources_ctx() else { return err(StatusCode::NOT_FOUND, "This board doesn't run sources") };
     match e.preview(&id, &c, true, refresh).await {
-        Ok((pages, reason)) => Json(json!({ "characters": pages[0], "pages": pages, "reason": reason })).into_response(),
+        Ok((pages, reason)) => Json(json!({ "characters": pages[0], "pages": pages, "dots": pages.iter().map(|p| &p.dots).collect::<Vec<_>>(), "reason": reason })).into_response(),
         Err(r) => refused(r),
     }
 }
@@ -872,7 +900,7 @@ mod tests {
 
     fn sized(rows: usize, cols: usize) -> Arc<Fake> {
         let f = Fake { size: (rows, cols), ..Default::default() };
-        *f.grid.lock().unwrap() = vec![vec![0; cols]; rows];
+        *f.grid.lock().unwrap() = vec![vec![0; cols]; rows].into();
         Arc::new(f)
     }
 
@@ -925,6 +953,47 @@ mod tests {
         let r = c.request(Method::OPTIONS, &base).send().await.unwrap();
         assert_eq!(r.headers()["access-control-allow-origin"], "*");
         assert!(r.headers()["access-control-allow-methods"].to_str().unwrap().contains("DELETE"));
+        drop(h);
+    }
+
+    #[tokio::test]
+    async fn dots() {
+        use crate::dots::{encode, Dots};
+        let board = fake();
+        let h = start(board.clone(), 0, false).await.unwrap();
+        let base = format!("http://{}", h.addr);
+        let c = reqwest::Client::new();
+        let key = |r: reqwest::RequestBuilder| r.header("X-Vestaboard-Local-Api-Key", "k1");
+        let (msg, dots) = (format!("{base}/local-api/message"), format!("{base}/rattleboard/dots"));
+        let pic = json!({"width": 90, "height": 24, "frames": [encode(&[1; 90 * 24]), encode(&[0; 90 * 24])], "fps": 2});
+        let r = key(c.post(&msg)).json(&json!({"text": "hi", "dots": pic})).send().await.unwrap();
+        assert_eq!(r.status(), 201);
+        let want = Dots::parse(&pic).unwrap();
+        assert_eq!(board.current().0.dots.as_deref(), Some(&want));
+        // Everyone else's API stays plain characters.
+        let v: Value = key(c.get(&msg)).send().await.unwrap().json().await.unwrap();
+        assert!(!v.to_string().contains("dots"), "{v}");
+        assert_eq!(c.get(&dots).send().await.unwrap().status(), 401);
+        let v: Value = key(c.get(&dots)).send().await.unwrap().json().await.unwrap();
+        assert_eq!(v["dots"], want.to_json());
+        assert_eq!(v["key"], want.key());
+        let v: Value = key(c.get(format!("{dots}?have={}", want.key()))).send().await.unwrap().json().await.unwrap();
+        assert_eq!((&v["same"], v.get("dots")), (&json!(true), None));
+        // A picture needs words beside it, and has to be right.
+        for bad in [json!({"dots": pic}), json!({"text": "a", "dots": {"width": 1}}), json!({"text": "a", "dots": {"width": 2, "height": 1, "frames": ["AA=="]}})] {
+            assert_eq!(key(c.post(&msg)).json(&bad).send().await.unwrap().status(), 400, "{bad}");
+        }
+        // Another Rattleboard's reads and sends.
+        assert!(crate::boards::takes_dots(&c, &h.addr.to_string(), "k1").await);
+        let layout = board.current().0.plain();
+        let got = crate::boards::read_dots(&c, &base, "k1", layout.clone(), None).await;
+        assert_eq!(got.dots.as_deref(), Some(&want));
+        let again = crate::boards::read_dots(&c, &base, "k1", layout, got.dots.as_ref()).await;
+        assert!(Arc::ptr_eq(again.dots.as_ref().unwrap(), got.dots.as_ref().unwrap()));
+        // A plain message takes the picture away.
+        key(c.post(&msg)).json(&json!({"text": "bye"})).send().await.unwrap();
+        let v: Value = key(c.get(&dots)).send().await.unwrap().json().await.unwrap();
+        assert!(v["dots"].is_null());
         drop(h);
     }
 
@@ -1134,7 +1203,7 @@ mod tests {
         assert_eq!((v["app"].as_str(), v["protocol"].as_u64(), v["name"].as_str()), (Some("rattleboard"), Some(3), Some("Desk")));
         assert_eq!((v["board"]["rows"].as_u64(), v["board"]["cols"].as_u64()), (Some(3), Some(15)));
         assert_eq!(v["platform"], PLATFORM);
-        assert_eq!(v["features"], json!(["sequence", "strategy", "notify"]));
+        assert_eq!(v["features"], json!(["sequence", "strategy", "notify", "dots"]));
 
         let seq = format!("{base}/sequence");
         for r in [c.get(&seq), c.post(&seq).body("{}"), c.delete(&seq)] {
@@ -1189,15 +1258,15 @@ mod tests {
         let r = key(c.post(&seq)).body("{not json").send().await.unwrap();
         assert_eq!(r.status(), 400);
 
-        // This route takes up to 256 KB; the others stay at 64 KB.
+        // This route takes up to 2 MB and messages 512 KB, for pictures; the others stay at 64 KB.
         let big = json!({"frames": vec![json!({"text": "A ".repeat(600), "hold": 1}); 100]});
         let n = serde_json::to_vec(&big).unwrap().len();
         assert!(n > 64 * 1024 && n < 256 * 1024, "{n}");
         assert_eq!(key(c.post(&seq)).json(&big).send().await.unwrap().status(), 201);
-        let pad = " ".repeat(300 * 1024);
+        let pad = " ".repeat(2100 * 1024);
         let r = key(c.post(&seq)).body(format!("{{\"frames\": []{pad}}}")).send().await.unwrap();
         assert_eq!(r.status(), 413);
-        let r = key(c.post(&msg)).body(format!("{{\"text\": \"a\"{}}}", " ".repeat(70 * 1024))).send().await.unwrap();
+        let r = key(c.post(&msg)).body(format!("{{\"text\": \"a\"{}}}", " ".repeat(520 * 1024))).send().await.unwrap();
         assert_eq!(r.status(), 413);
         drop(h);
     }
@@ -1208,7 +1277,7 @@ mod tests {
     async fn sources_routes() {
         let (engine, _) = sources::tests::engine("api");
         let board = Arc::new(Fake { size: (6, 22), engine: Some(Arc::new(engine)), ..Default::default() });
-        *board.grid.lock().unwrap() = vec![vec![0; 22]; 6];
+        *board.grid.lock().unwrap() = vec![vec![0; 22]; 6].into();
         let h = start(board.clone(), 0, false).await.unwrap();
         let base = format!("http://{}/rattleboard", h.addr);
         let c = reqwest::Client::new();
@@ -1230,7 +1299,7 @@ mod tests {
             assert_eq!(r.headers()["access-control-allow-origin"], "*");
         }
         let v: Value = key(c.get(format!("{base}/info"))).send().await.unwrap().json().await.unwrap();
-        assert_eq!(v["features"], json!(["sequence", "strategy", "notify", "sources", "scripts"]));
+        assert_eq!(v["features"], json!(["sequence", "strategy", "notify", "dots", "sources", "scripts"]));
 
         let v: Value = key(c.get(url(""))).send().await.unwrap().json().await.unwrap();
         let ids: Vec<&str> = v["plugins"].as_array().unwrap().iter().filter_map(|p| p["id"].as_str()).collect();

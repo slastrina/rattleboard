@@ -3,6 +3,7 @@
 //! windows; here there are none, only viewers.
 
 use crate::config::Config;
+use rattleboard_core::dots::{change_ms, Dots};
 use rattleboard_core::sequence::Sequence;
 use rattleboard_core::server::{self, SequenceStatus};
 use rattleboard_core::sources::{self, Engine};
@@ -26,6 +27,12 @@ pub struct View {
     /// Goes up when the same message is put up again, so the flaps replay
     pub seq: u64,
     pub finish: String,
+    /// "flap" | "dots", and how the dots look
+    pub kind: String,
+    pub dot_color: String,
+    pub dot_multi: bool,
+    /// The picture on the board, if it has one and this board shows dots
+    pub dots: Option<Arc<Dots>>,
     /// The source on the board, if the rotation is showing one
     pub showing: Option<String>,
 }
@@ -74,6 +81,8 @@ struct Saved {
     layout: Grid,
     #[serde(default)]
     transition: Transition,
+    #[serde(default)]
+    dots: Option<serde_json::Value>,
 }
 
 pub struct Board {
@@ -99,7 +108,8 @@ impl Board {
         if let Some(s) = std::fs::read_to_string(&saved_path).ok().and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
             // Only a layout that still fits this board's size, unless it's adaptive.
             if cfg.adaptive || vestaboard::dims_of(&s.layout) == cfg.dims() {
-                live.layout = Some(s.layout);
+                let dots = s.dots.and_then(|d| Dots::parse(&d).ok()).map(Arc::new);
+                live.layout = Some(s.layout.with_dots(dots));
                 live.transition = s.transition;
             }
         }
@@ -107,10 +117,14 @@ impl Board {
             name: cfg.name.clone(),
             rows: cfg.rows,
             cols: cfg.cols,
-            display: vec![],
+            display: Grid::default(),
             transition: Transition::default(),
             seq: 0,
             finish: cfg.finish.clone(),
+            kind: cfg.display.clone(),
+            dot_color: cfg.dot_color.clone(),
+            dot_multi: cfg.dot_multi,
+            dots: None,
             showing: None,
         }));
         let b = Arc::new(Board { cfg, key, viewer_token, live: Mutex::new(live), player: Mutex::new(None), engine, view, saved_path });
@@ -137,7 +151,7 @@ impl Board {
     }
 
     fn blank(&self) -> Grid {
-        vec![vec![0; self.cfg.cols]; self.cfg.rows]
+        vec![vec![0; self.cfg.cols]; self.cfg.rows].into()
     }
 
     /// Sends viewers the board as it is now, if anything they see changed.
@@ -149,7 +163,20 @@ impl Board {
         // An adaptive board is the size of whatever it shows.
         let (rows, cols) = if self.cfg.adaptive { vestaboard::dims_of(&display) } else { self.cfg.dims() };
         let showing = self.engine.status().showing;
-        let v = View { name: self.cfg.name.clone(), rows, cols, display, transition, seq, finish: self.cfg.finish.clone(), showing };
+        let v = View {
+            name: self.cfg.name.clone(),
+            rows,
+            cols,
+            dots: display.dots.clone().filter(|_| self.cfg.dots()),
+            display,
+            transition,
+            seq,
+            finish: self.cfg.finish.clone(),
+            kind: self.cfg.display.clone(),
+            dot_color: self.cfg.dot_color.clone(),
+            dot_multi: self.cfg.dot_multi,
+            showing,
+        };
         self.view.send_if_modified(|cur| {
             if **cur == v {
                 return false;
@@ -189,7 +216,7 @@ impl Board {
             l.id = id;
             l.link = link;
             l.transition = tr.clone();
-            Saved { layout, transition: tr }
+            Saved { dots: layout.dots.as_ref().map(|d| d.to_json()), layout, transition: tr }
         };
         if let Ok(s) = serde_json::to_string(&saved) {
             let _ = std::fs::write(&self.saved_path, s);
@@ -217,7 +244,7 @@ impl Board {
                 None => (from.clone(), l.transition.clone(), l.id.clone(), l.link.clone()),
             };
             l.notice = Some((id.clone(), back.0, back.1, back.2, back.3));
-            vestaboard::flip_ms(&from, &n.layout, &n.tr, 1.0)
+            change_ms(self.cfg.dots(), &from, &n.layout, &n.tr, 1.0)
         };
         let ms = flip + secs * 1000;
         self.engine.begin_notice(now_ms(), ms as i64);
@@ -288,7 +315,7 @@ impl Board {
     // ------------------------------------------------------------ sources
 
     pub fn sources_ctx(&self) -> sources::Ctx {
-        sources::Ctx { now: now_ms(), local: chrono::Local::now().naive_local(), paused: None, dims: self.cfg.dims() }
+        sources::Ctx { now: now_ms(), local: chrono::Local::now().naive_local(), paused: None, dims: self.cfg.dims(), dots: self.cfg.dots() }
     }
 
     fn run_actions(&self, actions: Vec<sources::Action>) {
@@ -357,7 +384,7 @@ async fn play(b: Arc<Board>, id: String, seq: Sequence) {
                 _ => b.blank(),
             }
         };
-        let flip = vestaboard::flip_ms(&from, &f.layout, &f.tr, 1.0);
+        let flip = change_ms(b.cfg.dots(), &from, &f.layout, &f.tr, 1.0);
         b.put(f.layout.clone(), Some(format!("{id}-{}", i + 1)), f.tr.clone(), Shown::Message, f.link.clone());
         tokio::time::sleep(Duration::from_millis((flip as f64 + f.hold * 1000.0) as u64)).await;
         i += 1;
@@ -383,6 +410,9 @@ impl server::Board for Api {
     }
     fn adaptive(&self) -> bool {
         self.0.cfg.adaptive
+    }
+    fn dots(&self) -> bool {
+        self.0.cfg.dots()
     }
     fn name(&self) -> String {
         self.0.cfg.name.clone()

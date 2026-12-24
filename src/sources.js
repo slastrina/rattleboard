@@ -23,7 +23,7 @@ srcFile.style.display = 'none';
 document.body.appendChild(srcFile);
 srcFile.addEventListener('change', () => { importFiles(srcFile.files); srcFile.value = ''; });
 
-const srcBoard = document.createElement('split-flap-board');
+const srcBoard = document.createElement('rattle-board');
 srcBoard.id = 'srcBoard';
 
 const plugin = id => (SR.data ? SR.data.plugins.find(p => p.id === id) : null);
@@ -87,8 +87,7 @@ function saveCfg(patch) {
 
 const srcTile = cols => Math.max(8, Math.min(24, Math.round(540 / (1.17 * cols))));
 function srcPreviewHeight(rows, cols) {
-  const t = srcTile(cols), h = Math.round(t * 1.42);
-  return rows * h + (rows - 1) * Math.max(3, Math.round(t * 0.3)) + 2 * Math.max(22, Math.round(t * 1.15));
+  return RattleBoard.size(S.settings.display, srcTile(cols), rows, cols)[1];
 }
 function srcPreview(reset) {
   if (!SR.sel) { SR.preview = null; return render(true); }
@@ -125,7 +124,8 @@ function srcRefreshNow(id) {
 function srcShow() {
   const p = SR.preview; if (!p || !p.pages.length) return;
   const s = S.settings, set = (k, v) => { if (srcBoard.getAttribute(k) !== String(v)) srcBoard.setAttribute(k, v); };
-  set('rows', p.rows); set('cols', p.cols); set('tile', srcTile(p.cols)); set('finish', s.finish); set('speed', s.speed); set('sound', 'off');
+  set('rows', p.rows); set('cols', p.cols); set('tile', srcTile(p.cols)); RB.look(srcBoard, s); set('sound', 'off');
+  srcBoard.dots = (p.dots || [])[SR.page] || null;
   set('message', JSON.stringify(p.pages[SR.page] || p.pages[0]));
 }
 // After each render: put the persistent preview board back (it keeps flipping across renders).

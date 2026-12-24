@@ -5,7 +5,10 @@
 //! up to three pages; words are never cut, except one longer than a whole row.
 
 use crate::vestaboard::{self, fit_center, parse, place, wrap, Grid};
+use crate::dot_faces::Art;
+use crate::dots::Dots;
 use serde::Serialize;
+use std::sync::Arc;
 
 /// A filled tile: the board's ink colour.
 pub const FILLED: u8 = 71;
@@ -92,9 +95,33 @@ pub enum Face {
     Celebrate { text: String, colour: Colour, accent: u8, frame: Option<usize> },
     /// Several faces, one after another (a script plugin's "pages").
     Pages { pages: Vec<Face> },
+    /// A picture for flip-dot boards over a face that says the same in characters; its first
+    /// page carries it.
+    Dotted { base: Box<Face>, picture: Picture },
+}
+
+/// The picture of a `Face::Dotted`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Picture {
+    /// Made for the board's size as it's laid out (a built-in's)
+    Drawn(Art),
+    /// As it came (a script's)
+    Fixed(Arc<Dots>),
 }
 
 impl Face {
+    /// This face without any picture, for boards that show characters: a clip that moves on
+    /// must never make their flaps turn.
+    pub fn flat(self) -> Face {
+        match self {
+            Face::Dotted { base, .. } => base.flat(),
+            Face::Grid { grid } => Face::Grid { grid: grid.with_dots(None) },
+            Face::Pages { pages } => Face::Pages { pages: pages.into_iter().map(Face::flat).collect() },
+            f => f,
+        }
+    }
+
     /// The pages of this card on a rows×cols board (always at least one).
     pub fn render(&self, rows: usize, cols: usize) -> Vec<Grid> {
         let (rows, cols) = (rows.clamp(1, vestaboard::MAX_ROWS), cols.clamp(1, vestaboard::MAX_COLS));
@@ -119,9 +146,17 @@ impl Face {
                 })
                 .collect(),
             Face::Pages { pages } => pages.iter().flat_map(|f| f.render(rows, cols)).collect(),
+            Face::Dotted { base, picture } => {
+                let mut pages = base.render(rows, cols);
+                pages[0].dots = Some(match picture {
+                    Picture::Drawn(a) => Arc::new(a.draw(rows, cols)),
+                    Picture::Fixed(d) => d.clone(),
+                });
+                pages
+            }
         };
         if pages.is_empty() {
-            vec![vec![vec![0; cols]; rows]]
+            vec![vec![vec![0; cols]; rows].into()]
         } else {
             pages
         }
@@ -203,13 +238,13 @@ fn standard(chip: u8, name: &str, time: &str, body: &str, pages: usize, rows: us
         head[cols - time.len()..].copy_from_slice(&time);
     }
     if rows == 1 {
-        return vec![vec![head]];
+        return vec![vec![head].into()];
     }
     let lines = wrap(body, cols);
     let lines: Vec<Vec<u8>> = if lines.iter().all(|l| l.is_empty()) { vec![] } else { lines };
     let chunks = paginate(lines, rows - 1, pages);
     if chunks.is_empty() {
-        let mut g = vec![vec![0u8; cols]; rows];
+        let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
         g[0] = head;
         return vec![g];
     }
@@ -217,7 +252,7 @@ fn standard(chip: u8, name: &str, time: &str, body: &str, pages: usize, rows: us
         .into_iter()
         .map(|chunk| {
             let body = place(&chunk, rows - 1, cols, false);
-            std::iter::once(head.clone()).chain(body).collect()
+            std::iter::once(head.clone()).chain(body.iter().cloned()).collect()
         })
         .collect()
 }
@@ -262,7 +297,7 @@ fn big_time(time: &str, sub: &str, fill: u8, rows: usize, cols: usize) -> Grid {
         let text = if sub.is_empty() { time.to_string() } else { format!("{time}\n{sub}") };
         return vestaboard::text_layout(&text, rows, cols);
     }
-    let mut g = vec![vec![0u8; cols]; rows];
+    let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
     let height = if with_sub { 6 } else { 5 };
     let top = (rows - height) / 2;
     let mut c = (cols - width) / 2;
@@ -291,7 +326,7 @@ fn big_time(time: &str, sub: &str, fill: u8, rows: usize, cols: usize) -> Grid {
 }
 
 fn table(chip: u8, title: &str, list: &[(String, String, String)], rows: usize, cols: usize) -> Grid {
-    let mut g = vec![vec![0u8; cols]; rows];
+    let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
     let header = rows > list.len() && !title.is_empty();
     let mut r0 = 0;
     if header {
@@ -318,8 +353,8 @@ fn celebrate(text: &str, colour: Colour, accent: u8, k: usize, rows: usize, cols
     let lines = wrap(text, cols);
     let banded = rows >= lines.len() + 2 && rows >= 3;
     let mut g = if banded {
-        let mut g = vec![vec![0u8; cols]; rows];
-        for (i, row) in place(&lines, rows - 2, cols, false).into_iter().enumerate() {
+        let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
+        for (i, row) in place(&lines, rows - 2, cols, false).iter().cloned().enumerate() {
             g[i + 1] = row;
         }
         g
@@ -425,7 +460,7 @@ pub fn hour_colour(hour: u32) -> u8 {
 
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn colour_clock(style: ClockStyle, time: &str, sub: &str, line: &str, date: &str, hour: u32, minute: u32, colour: Colour, accent: u8, rows: usize, cols: usize) -> Grid {
-    let mut g = vec![vec![0u8; cols]; rows];
+    let mut g = Grid::from(vec![vec![0u8; cols]; rows]);
     let (glyphs, w) = big_glyphs(time);
     let text_lines = |n: usize| -> Vec<Vec<u8>> {
         let mut l = vec![clip(parse(line), cols)];
@@ -454,7 +489,7 @@ fn colour_clock(style: ClockStyle, time: &str, sub: &str, line: &str, date: &str
                     put(&mut g, top + 5, (cols - sub_codes.len()) / 2, &sub_codes);
                 }
             } else {
-                for (r, row) in place(&text_lines(area), area, cols, false).into_iter().enumerate() {
+                for (r, row) in place(&text_lines(area), area, cols, false).iter().cloned().enumerate() {
                     g[r] = row;
                 }
             }
@@ -516,7 +551,7 @@ fn colour_clock(style: ClockStyle, time: &str, sub: &str, line: &str, date: &str
             } else {
                 // Too small for digits: the time and date over a rainbow row that walks.
                 let area = if rows >= 2 { rows - 1 } else { rows };
-                for (r, row) in place(&text_lines(area), area, cols, false).into_iter().enumerate() {
+                for (r, row) in place(&text_lines(area), area, cols, false).iter().cloned().enumerate() {
                     g[r] = row;
                 }
                 if rows >= 2 {
@@ -536,7 +571,7 @@ fn countdown_card(text: &str, chip: Option<u8>, permille: u16, colour: Colour, a
     if rows < 2 {
         return text_pages(text, false, chip, 1, rows, cols).remove(0);
     }
-    let mut g = text_pages(text, false, chip, 1, rows - 1, cols).into_iter().next().unwrap_or_else(|| vec![vec![0u8; cols]; rows - 1]);
+    let mut g = text_pages(text, false, chip, 1, rows - 1, cols).into_iter().next().unwrap_or_else(|| vec![vec![0u8; cols]; rows - 1].into());
     let n = (permille.min(1000) as usize * cols / 1000).min(cols);
     let mut bar = vec![0u8; cols];
     for (c, t) in bar.iter_mut().enumerate().take(n) {
@@ -579,7 +614,7 @@ pub fn pick_quote(quotes: &[(String, String)], day: i64, rows: usize, cols: usiz
 
 fn quote_card(quotes: &[(String, String)], day: i64, chip: Option<u8>, accents: &[u8], rows: usize, cols: usize) -> Grid {
     let Some(picked) = pick_quote(quotes, day, rows, cols) else {
-        return vec![vec![0; cols]; rows];
+        return vec![vec![0; cols]; rows].into();
     };
     let (text, author) = picked;
     let accent = quotes.iter().position(|q| std::ptr::eq(q, picked)).and_then(|i| accents.get(i).copied());
@@ -682,7 +717,7 @@ mod tests {
         assert_eq!(g.len(), 2);
         let g = Face::Text { text: "{r} hello".into(), left: false, chip: Some(66), pages: 1 }.render(3, 15).remove(0);
         assert_eq!((g[0][0], g[1][4]), (66, 63));
-        let g = Face::Grid { grid: vec![vec![1, 2, 3]] }.render(3, 15).remove(0);
+        let g = Face::Grid { grid: vec![vec![1, 2, 3]].into() }.render(3, 15).remove(0);
         assert_eq!(g[1][6..9], [1, 2, 3]);
     }
 

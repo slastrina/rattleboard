@@ -1,0 +1,26 @@
+{
+  "about": "An unknown colour throws.",
+  "expect": {
+    "error": "exception",
+    "message": "The script failed: a dot's color is 0 to 8, or on, off, red, orange, yellow, green, blue, violet or white"
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-bad-colour",
+  "script": "export default (ctx) => { ctx.canvas().set(0, 0, 'mauve'); return 'A'; }"
+}

@@ -1,0 +1,26 @@
+{
+  "about": "A frame has to be exactly the picture's dots.",
+  "expect": {
+    "error": "result",
+    "message": "The script's result isn't valid: dots.frames[0] has 1 dots, not 4"
+  },
+  "input": {
+    "board": {
+      "cols": 15,
+      "dots": true,
+      "rows": 3
+    },
+    "hosts": [
+      "api.example.com"
+    ],
+    "local": "2026-10-19T09:41:00",
+    "name": "Test",
+    "now": 1792363260000,
+    "secrets": {},
+    "settings": {},
+    "store": {},
+    "utcOffset": 660
+  },
+  "name": "dots-bad-frame",
+  "script": "export default () => ({ text: 'A', dots: { width: 2, height: 2, frames: ['AA=='] } })"
+}
