@@ -6,15 +6,21 @@
 (() => {
   const sfb = document.getElementById('sfb'), note = document.getElementById('note'), dot = document.getElementById('dot');
   const root = document.documentElement;
-  const sound = document.getElementById('sound');
+  // The sound button goes round: off, big changes only, every change.
+  const sound = document.getElementById('sound'), HEARD = { off: 'off', big: 'big changes', all: 'every change' };
+  let heard = 'off';
+  function soundLabel() {
+    sound.textContent = `${V && V.kind === 'dots' ? 'Dot' : 'Flap'} sound: ${HEARD[heard]}`;
+  }
   sound.addEventListener('click', async () => {
-    const enable = sound.getAttribute('aria-pressed') !== 'true';
-    if (enable) {
+    const next = { off: 'big', big: 'all', all: 'off' }[heard];
+    if (heard === 'off') {
       try { await sfb.unlockSound(); }
       catch { say('Flap sound is unavailable in this browser.', 3000); return; }
     }
-    sfb.sound = enable ? 'departure' : 'off';
-    sound.setAttribute('aria-pressed', String(enable));
+    heard = next;
+    sfb.soundwhen = heard; sfb.sound = heard === 'off' ? 'off' : 'departure';
+    soundLabel();
   });
   const token = new URLSearchParams(location.hash.slice(1)).get('v') || '';
   const q = token ? '?v=' + encodeURIComponent(token) : '';
@@ -34,7 +40,7 @@
     const set = (k, v) => { if (sfb.getAttribute(k) !== String(v)) sfb.setAttribute(k, v); };
     root.dataset.finish = V.finish === 'white' ? 'white' : 'black';
     document.title = V.name || 'Rattleboard';
-    sound.textContent = V.kind === 'dots' ? 'Dot sound' : 'Flap sound';
+    soundLabel();
     set('rows', V.rows); set('cols', V.cols); set('tile', fitTile(V.rows, V.cols));
     set('finish', V.finish); set('speed', 1);
     set('transition', JSON.stringify(V.transition || null));

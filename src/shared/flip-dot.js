@@ -101,7 +101,7 @@
     diagonal: (r, c) => r + c
   };
 
-  const PROPS = ['message', 'rows', 'cols', 'tile', 'speed', 'finish', 'sound', 'seq', 'transition', 'dotcolor', 'multi'];
+  const PROPS = ['message', 'rows', 'cols', 'tile', 'speed', 'finish', 'sound', 'soundwhen', 'level', 'seq', 'transition', 'dotcolor', 'multi'];
   const CSS = `
 :host{display:block;width:max-content;line-height:0}
 .board{background:var(--frame);padding:var(--pad);border-radius:var(--r);
@@ -112,7 +112,7 @@ canvas{display:block;border-radius:2px}`;
     static get observedAttributes() { return PROPS; }
     constructor() {
       super();
-      this._p = { rows: '6', cols: '22', tile: '24', speed: '1', finish: 'black', sound: 'off', seq: '0', message: '', transition: '', dotcolor: 'yellow', multi: 'false' };
+      this._p = { rows: '6', cols: '22', tile: '24', speed: '1', finish: 'black', sound: 'off', soundwhen: 'all', level: 'normal', seq: '0', message: '', transition: '', dotcolor: 'yellow', multi: 'false' };
       this._dots = null;
       this.root = this.attachShadow({ mode: 'open' });
       this.root.innerHTML = `<style>${CSS}</style><div class="board"><canvas></canvas></div>`;
@@ -184,6 +184,10 @@ canvas{display:block;border-radius:2px}`;
         if (!group) { order = [...Array(this.rows * cols).keys()]; for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } }
         start = (x, y) => { const r = Math.floor(y / CELL_H), c = Math.floor(x / CELL_W); return Math.floor((group ? group(r, c, cols) : order[r * cols + c]) / size) * gap + Math.random() * jitter; };
       }
+      // "Big changes only", as split-flap.js settles it, by dots: much of what's lit changes.
+      let changed = 0, used = 0;
+      for (let i = 0; i < this.n; i++) { if (next[i] !== this.to[i]) changed++; if (next[i] || this.to[i]) used++; }
+      this._big = (changed >= 100 && changed >= used * 0.4) || (this.changing && this._big);
       this.changing = true;
       clearTimeout(this._timer);
       const any = this._turn(next, i => now + start(i % W, Math.floor(i / W)), DOT_MS / sp);
@@ -217,7 +221,7 @@ canvas{display:block;border-radius:2px}`;
         this._dot(i, t < 0.5 ? this.cur[i] : this.to[i], Math.min(STEPS - 1, Math.floor(k * STEPS)));
       }
       this.moving = left;
-      if (turned && this.changing && this._p.sound !== 'off') this._rattle(turned);
+      if (turned && this.changing && this._p.sound !== 'off' && (this._p.soundwhen !== 'big' || this._big)) this._rattle(turned);
       if (left.length) { this._raf = requestAnimationFrame(this._tick); return; }
       this._running = false;
       if (this.changing) { this._emit('flapdone'); this._settled(); }
@@ -266,7 +270,7 @@ canvas{display:block;border-radius:2px}`;
           const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
           src.buffer = tick; src.playbackRate.value = 0.8 + Math.random() * 0.7;
           f.type = 'bandpass'; f.frequency.value = 3200 + Math.random() * 2600; f.Q.value = 1.4;
-          g.gain.value = Math.min(0.3, 0.035 * Math.sqrt(n)) / Math.sqrt(count);
+          g.gain.value = Math.min(0.3, 0.035 * Math.sqrt(n)) / Math.sqrt(count) * (this._p.level === 'quiet' ? 0.35 : 1);
           src.connect(f).connect(g).connect(ctx.destination); src.start(ctx.currentTime + Math.random() * 0.014);
         }
       } catch (e) {}

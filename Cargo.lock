@@ -3292,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "rattleboard"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "block2",
  "chrono",
@@ -3320,13 +3320,14 @@ dependencies = [
 
 [[package]]
 name = "rattleboard-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "feed-rs",
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
@@ -3346,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "rattleboard-saver"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "serde_json",
  "tao",
@@ -3356,7 +3357,7 @@ dependencies = [
 
 [[package]]
 name = "rattleboard-web"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "chrono",

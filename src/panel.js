@@ -261,7 +261,11 @@ function viewSettings() {
       <div class="lbl">Flip speed</div>
       <div style="display:flex; align-items:center; gap:10px">${range(0.5, 2, 0.1, s.speed, 'speed')}<span id="speedLabel" style="font-variant-numeric:tabular-nums">${speedLabel(s.speed)}</span></div>
       <div class="lbl">${s.display === 'dots' ? 'Dot' : 'Flap'} sound</div>
-      <div style="display:flex; align-items:center; gap:10px">${tog(s.sound, 'sound')}<span class="hint">${s.display === 'dots' ? 'A dry patter while a message turns over (animations are silent)' : 'Mechanical clatter while flaps turn'}</span></div>
+      <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-start">${seg([['off', 'Off'], ['big', 'Big changes only'], ['all', 'Every change']], !s.sound ? 'off' : s.soundWhen || 'all', 'soundWhen')}
+        <span class="hint">${!s.sound ? (s.display === 'dots' ? 'A dry patter while a message turns over.' : 'A mechanical clatter while flaps turn.')
+          : s.soundWhen === 'big' ? 'Plays when a new message takes over much of the board. A clock, a score or a countdown ticking over stays silent.'
+          : 'Plays whenever anything on the board changes, a clock\'s minutes too.'}${s.display === 'dots' ? ' Animations are always silent.' : ''}</span></div>
+      ${s.sound ? `<div class="lbl">Volume</div><div style="display:flex; align-items:center; gap:10px">${seg([['quiet', 'Quiet'], ['normal', 'Normal']], s.soundLevel || 'normal', 'soundLevel')}<button class="btn" data-act="showDemo">Hear it</button></div>` : ''}
       ${s.sound && s.display !== 'dots' ? `<div class="lbl">Sound style</div>${seg([['classic', 'Classic'], ['departure', 'Departure board']], s.soundStyle || 'classic', 'soundStyle')}` : ''}
       <div class="lbl">Start at login</div>
       <div style="display:flex; align-items:center; gap:10px">${tog(s.launchLogin, 'launchLogin')}<span class="hint">Start Rattleboard when I log in</span></div>
@@ -1059,12 +1063,12 @@ RB.delegate(root, 'click', {
   model: el => save({ model: el.dataset.v }),
   adaptive: el => save({ adaptive: el.dataset.v === 'auto' }),
   finish: el => save({ finish: el.dataset.v }),
-  display: el => { save({ display: el.dataset.v }); RB.invoke('show_board'); },
+  display: el => { save({ display: el.dataset.v }); RB.invoke('show_demo'); },
   dotColor: el => save({ dotColor: el.dataset.v }),
   saverInstall: () => saverDo('saver_install'),
   saverRemove: () => saverDo('saver_uninstall'),
   saverOpen: () => RB.invoke('saver_open_settings'),
-  mode: el => { save({ mode: el.dataset.v }); if (L.view === 'settings') RB.invoke('show_board'); },
+  mode: el => { save({ mode: el.dataset.v }); if (L.view === 'settings') RB.invoke(S.hasLayout ? 'show_board' : 'show_demo'); },
   floatLayer: el => save({ floatLayer: el.dataset.v }),
   corner: el => save({ position: el.dataset.v }),
   source: el => save(sourcePatch(el.dataset.v)),
@@ -1118,7 +1122,9 @@ RB.delegate(root, 'click', {
   notifyHideContent: () => save({ notifyHideContent: !S.settings.notifyHideContent }),
   notifyQuiet: () => save({ notifyQuiet: !S.settings.notifyQuiet }),
   notifyReturn: el => save({ notifyReturnSec: +el.dataset.v }),
-  sound: () => save({ sound: !S.settings.sound }),
+  soundWhen: el => save(el.dataset.v === 'off' ? { sound: false } : { sound: true, soundWhen: el.dataset.v }),
+  soundLevel: el => save({ soundLevel: el.dataset.v }),
+  showDemo: () => RB.invoke('show_demo'),
   soundStyle: el => save({ soundStyle: el.dataset.v }),
   focusMode: el => { save({ focusMode: el.dataset.v }); if (el.dataset.v !== 'ignore') RB.invoke('focus_request_access'); },
   focusAlerts: () => save({ focusAlerts: S.settings.focusAlerts === false }),

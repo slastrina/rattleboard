@@ -414,6 +414,9 @@ impl server::Board for Api {
     fn dots(&self) -> bool {
         self.0.cfg.dots()
     }
+    fn dots_multi(&self) -> bool {
+        self.0.cfg.dot_multi
+    }
     fn name(&self) -> String {
         self.0.cfg.name.clone()
     }

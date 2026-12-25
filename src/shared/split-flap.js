@@ -28,7 +28,7 @@
  font-family:'Barlow Semi Condensed','Arial Narrow',sans-serif;font-weight:600;font-size:var(--fs);color:var(--ink);background:var(--tile)}
 .top .f{top:0}.bot .f{bottom:0}
 .fl{visibility:hidden;will-change:transform;z-index:2}`;
-  const PROPS = ['message', 'rows', 'cols', 'tile', 'speed', 'finish', 'sound', 'seq', 'transition'];
+  const PROPS = ['message', 'rows', 'cols', 'tile', 'speed', 'finish', 'sound', 'soundwhen', 'level', 'seq', 'transition'];
   // Which step a tile starts on, for the staggered transitions (Vestaboard's "strategy").
   const GROUP = {
     column: (r, c) => c,
@@ -101,7 +101,7 @@
     static get observedAttributes() { return PROPS; }
     constructor() {
       super();
-      this._p = { rows: '6', cols: '22', tile: '24', speed: '1', finish: 'black', sound: 'off', seq: '0', message: '', transition: '' };
+      this._p = { rows: '6', cols: '22', tile: '24', speed: '1', finish: 'black', sound: 'off', soundwhen: 'all', level: 'normal', seq: '0', message: '', transition: '' };
       this.root = this.attachShadow({ mode: 'open' });
       this.tiles = []; this._q = false; this._running = false; this._lastClack = 0;
       this.fin = FIN.black;
@@ -125,7 +125,7 @@
       if (p.message !== this._msgKey || p.seq !== this._seq) {
         const replay = p.seq !== this._seq && p.message === this._msgKey;
         this._msgKey = p.message; this._seq = p.seq;
-        if (replay) this.tiles.forEach(t => { t.cur = 0; this._settle(t); });
+        if (replay) this.tiles.forEach(t => { t.cur = t.target = 0; this._settle(t); });
         this._go(msg);
       }
       this._emit('flaplayout');
@@ -180,12 +180,20 @@
         if (!group) this.tiles.map(t => [t, Math.random()]).sort((a, b) => a[1] - b[1]).forEach(([t], i) => order.set(t, i));
         start = t => Math.floor((group ? group(t.r, t.c, cols) : order.get(t)) / size) * gap + Math.random() * jitter;
       }
+      let changed = 0, used = 0;
       for (const t of this.tiles) {
-        const code = (msg[t.r] && msg[t.r][t.c]) || 0;
+        const was = t.target, code = (msg[t.r] && msg[t.r][t.c]) || 0;
         t.target = IDX[code] != null ? IDX[code] : 0;
+        if (was !== t.target) changed++;
+        if (was || t.target) used++;
         t.nextAt = now + start(t);
         if (t.cur !== t.target) moving = true;
       }
+      // "Big changes only" is settled here, once for the whole change: a quarter of the board, or
+      // a short message giving way to another. A clock's digits or a score stay silent. A small
+      // change that joins a big one still turning doesn't cut its sound off.
+      const big = changed >= this.tiles.length / 4 || (changed >= 10 && changed >= used / 2);
+      this._big = big || (this._running && this._big);
       if (!moving) { setTimeout(() => this._emit('flapdone'), 0); return; }
       this._emit('flapstart');
       if (!this._running) { this._running = true; this._raf = requestAnimationFrame(this._tick); }
@@ -216,8 +224,9 @@
           t.nextAt += dd; if (t.nextAt < now) t.nextAt = now + dd * 0.5;
         }
       }
-      if (flips && this._p.sound === 'departure') this._departureClack(flips, moving === 1 ? flipDuration : 0);
-      if (flips && this._p.sound === 'on') this._clack(flips);
+      const heard = flips && (this._p.soundwhen !== 'big' || this._big);
+      if (heard && this._p.sound === 'departure') this._departureClack(flips, moving === 1 ? flipDuration : 0);
+      if (heard && this._p.sound === 'on') this._clack(flips);
       if (moving) this._raf = requestAnimationFrame(this._tick);
       else { this._running = false; setTimeout(() => this._emit('flapdone'), d); }
     };
@@ -245,7 +254,7 @@
         }
         const src = ctx.createBufferSource(); src.buffer = C.buf; src.playbackRate.value = 0.8 + Math.random() * 0.5;
         const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1700 + Math.random() * 1800; f.Q.value = 0.9;
-        const g = ctx.createGain(); g.gain.value = Math.min(0.5, 0.06 * Math.sqrt(n));
+        const g = ctx.createGain(); g.gain.value = Math.min(0.5, 0.06 * Math.sqrt(n)) * (this._p.level === 'quiet' ? 0.35 : 1);
         src.connect(f).connect(g).connect(ctx.destination); src.start();
       } catch (e) {}
     }
@@ -280,7 +289,7 @@
         const src = ctx.createBufferSource();
         src.buffer = C.departureBuffers[Math.floor(Math.random() * C.departureBuffers.length)];
         const gain = ctx.createGain();
-        const level = singleStepMs ? 0.14 : Math.min(0.52, 0.09 * Math.sqrt(n));
+        const level = (singleStepMs ? 0.14 : Math.min(0.52, 0.09 * Math.sqrt(n))) * (this._p.level === 'quiet' ? 0.35 : 1);
         gain.gain.value = level;
         src.connect(gain);
         gain.connect(ctx.destination);

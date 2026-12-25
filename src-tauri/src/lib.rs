@@ -1929,6 +1929,9 @@ impl server::Board for ApiBoard {
     fn dots(&self) -> bool {
         self.0.state::<AppState>().settings.lock().unwrap().dots()
     }
+    fn dots_multi(&self) -> bool {
+        self.0.state::<AppState>().settings.lock().unwrap().dot_multi
+    }
     fn name(&self) -> String {
         format!("Rattleboard ({})", self.0.state::<AppState>().device)
     }
@@ -2919,6 +2922,13 @@ fn show_board(app: AppHandle) {
     present_board(&app, true);
 }
 
+/// The board pops up and plays a short demo of its kind (demo.js), then goes back to its message.
+#[tauri::command]
+fn show_demo(app: AppHandle) {
+    let _ = app.emit_to("board", "rb://demo", ());
+    present_board(&app, true);
+}
+
 #[tauri::command]
 fn replay(app: AppHandle, st: State<AppState>, last_change: Option<bool>) {
     hide_tray(&app);
@@ -3314,6 +3324,7 @@ pub fn run() {
             approve_plugin,
             set_source_secret,
             reveal_source_secret,
+            show_demo,
             source_preview,
             open_link,
             sources_next,

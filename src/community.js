@@ -11,7 +11,9 @@ const cmEntry = id => (CM.data ? CM.data.plugins.find(p => p.id === id) : null);
 const cmA = (act, v, text, title) => `<a href="#" data-act="${act}" data-v="${esc(v)}" ${title ? `title="${esc(title)}"` : ''} style="color:${RB.ACC}; text-decoration:none">${esc(text)}</a>`;
 const cmBadge = (text, bg, fg) => `<span style="font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:8px; background:${bg}; color:${fg}; white-space:nowrap">${esc(text)}</span>`;
 const cmState = p => (p.update ? cmBadge('Update available', '#fff1cc', '#8a5a00') : p.installed ? cmBadge('Installed', '#e2f3e7', '#2f8a4c') : '');
-const cmKey = p => (p.needsApp ? cmBadge(`Needs Rattleboard ${p.needsApp} or later`, '#fdecea', '#a8321f') : '') + ((p.displays || []).includes('dots') ? cmBadge(p.displays.includes('flap') ? 'Flip dots too' : 'Flip dots only', '#fdf6d3', '#6e5800') : '') + (p.kind === 'script' ? cmBadge('Script', '#efe8fb', '#5b3a9a') : '') + (p.needsSecrets ? cmBadge('Needs a key', '#eef0f3', '#55575c') : '');
+// What it's drawn for: split flaps, unless it says otherwise, and flip dots when it has pictures.
+const cmBoards = p => { const d = (p.displays || []).length ? p.displays : ['flap']; return (d.includes('flap') ? cmBadge('Split flap', '#e8eef9', '#2a4f8f') : '') + (d.includes('dots') ? cmBadge('Flip dot', '#fdf6d3', '#6e5800') : ''); };
+const cmKey = p => (p.needsApp ? cmBadge(`Needs Rattleboard ${p.needsApp} or later`, '#fdecea', '#a8321f') : '') + cmBoards(p) + (p.kind === 'script' ? cmBadge('Script', '#efe8fb', '#5b3a9a') : '') + (p.needsSecrets ? cmBadge('Needs a key', '#eef0f3', '#55575c') : '');
 const cmBox = inner => `<div style="display:flex; flex-direction:column; border-radius:8px; background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.1); overflow:hidden">${inner}</div>`;
 const cmSizeKey = id => { const z = RB.sizeOf(S.settings); return `${id}@${z.rows}x${z.cols}${S.settings.display}`; };
 

@@ -13,7 +13,7 @@ let shownGeom = '', fitting = false;
 
 const floating = () => !!S && S.settings.mode === 'float';
 // The card on the board has a web address, and clicking the board opens it.
-const linkOn = () => !!S && !!S.link && S.settings.clickLinks !== false;
+const linkOn = () => !!S && !ui.demo && !!S.link && S.settings.clickLinks !== false;
 let lastOpen = 0;
 function openLink() {
   // One open per click, however the click arrives (pointerup and click can both fire).
@@ -68,7 +68,8 @@ function render() {
   // A Focus may silence the flaps (Settings → Behavior → While Focus is on).
   const flapSound = s.soundStyle === 'departure' ? 'departure' : 'on';
   set('sound', s.sound && !(S.focus && S.focus.muted) ? flapSound : 'off');
-  set('transition', JSON.stringify(S.transition || null));
+  set('soundwhen', s.soundWhen || 'all'); set('level', s.soundLevel || 'normal');
+  set('transition', JSON.stringify((!ui.demo && S.transition) || null));
   const geom = rows + 'x' + cols;
   if (geom !== shownGeom && shownGeom) {
     // Resize the (blank) board and its window, then flip the message in, so the flaps never
@@ -76,6 +77,9 @@ function render() {
     shownGeom = geom; fitting = true;
     set('rows', rows); set('cols', cols);
     requestAnimationFrame(() => measure().then(() => { fitting = false; render(); }));
+  } else if (!fitting && ui.demo) {
+    sfb.dots = ui.demo.scene.dots;
+    set('message', JSON.stringify(ui.demo.scene.grid));
   } else if (!fitting && !dotsReady()) {
     // Its picture first, so the characters it stands in for never show.
     fetchDots();
@@ -122,6 +126,7 @@ function render() {
   $('resume').style.display = stopped ? '' : 'none';
   $('statusText').textContent = (ui.resizing ? `${Math.round(ui.resizing.scale * 100)}%`
     : ui.dragging ? (float ? 'Release to place it here' : 'Release to snap to the nearest corner')
+    : ui.demo ? `${name} · demo`
     : ui.flipping ? `${name} · updating`
     : float ? `${name} · pinned`
     : counting ? `${name} · hides in ${Math.ceil(ui.remaining / 1000)}s${paused ? ' · paused' : ''}`
@@ -165,20 +170,45 @@ const checkingPaused = () => !!S && !S.settings.polling && S.settings.source !==
 
 function startCountdown(float = stays()) {
   if (!ui.visible) return;
-  if (float) { ui.remaining = 0; ui.total = 0; }
+  if (float || ui.demo) { ui.remaining = 0; ui.total = 0; }
   else { const t = ui.popMs || (S ? S.settings.hideSec : 10) * 1000; ui.remaining = t; ui.total = t; }
   render();
 }
 
+// A short demo of the board's kind, when it's chosen in Settings: it stands in for the message,
+// and gives way to anything new.
+const demoKey = () => JSON.stringify([S.seq, S.display, S.dotsKey, S.settings.display, S.rows, S.cols]);
+function startDemo() {
+  if (!S) return;
+  stopDemo();
+  const { rows, cols } = RB.dims(S), scenes = boardDemo(S.settings.display, rows, cols);
+  ui.demo = { key: demoKey(), scene: null, timer: 0 };
+  const step = i => {
+    if (i < scenes.length) {
+      ui.demo.scene = scenes[i];
+      ui.demo.timer = setTimeout(step, scenes[i].ms, i + 1);
+      return render();
+    }
+    // Nothing on the board yet: the pop-up goes, rather than stay up empty.
+    if (!stays() && !S.display.some(r => r.some(c => c))) return hide();
+    stopDemo(); render(); startCountdown();
+  };
+  step(0);
+}
+function stopDemo() { if (ui.demo) { clearTimeout(ui.demo.timer); ui.demo = null; } }
+RB.listen('rb://demo', startDemo);
+
 function hide() {
   if (full()) return;
   ui.visible = false; ui.remaining = 0; ui.hover = false; render();
-  setTimeout(() => { if (!ui.visible) RB.invoke('board_hidden'); }, 420);
+  if (ui.demo) clearTimeout(ui.demo.timer);
+  setTimeout(() => { if (!ui.visible) { if (ui.demo) { stopDemo(); render(); } RB.invoke('board_hidden'); } }, 420);
 }
 
 RB.onState(snap => {
   const first = !S, wasStaying = stays(), wasFull = full();
   S = snap;
+  if (ui.demo && ui.demo.key !== demoKey()) stopDemo();
   // Pinned or full screen, the board is always up, even if it was presented before this
   // page was listening.
   if (full() || (first && floating())) ui.visible = true;

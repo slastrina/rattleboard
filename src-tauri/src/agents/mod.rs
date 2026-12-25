@@ -25,14 +25,14 @@ pub fn api_boards(app: &AppHandle) -> Value {
     let boards = st.boards.lock().unwrap().clone();
     let groups = st.groups.lock().unwrap().clone();
     let (rows, cols) = s.dims();
-    let mut list = vec![json!({ "target": HERE, "name": "This board", "kind": "this", "rows": rows, "cols": cols, "adaptive": s.adaptive })];
+    let mut list = vec![json!({ "target": HERE, "name": "This board", "kind": "this", "rows": rows, "cols": cols, "adaptive": s.adaptive, "display": if s.dots() { "dots" } else { "flap" } })];
     for b in &boards {
         let kind = match b.kind.as_str() {
             "rattleboard" => "rattleboard",
             "cloud" => "cloud board",
             _ => "local board",
         };
-        list.push(json!({ "target": b.id, "name": b.name, "kind": kind, "rows": b.rows, "cols": b.cols, "adaptive": b.adaptive }));
+        list.push(json!({ "target": b.id, "name": b.name, "kind": kind, "rows": b.rows, "cols": b.cols, "adaptive": b.adaptive, "display": if b.dots { "dots" } else { "flap" } }));
     }
     let name = |id: &str| if id == HERE { "This board".to_string() } else { boards.iter().find(|b| b.id == id).map(|b| b.name.clone()).unwrap_or_default() };
     let groups: Vec<Value> = groups

@@ -328,7 +328,7 @@ function composeAfter() {
   const set = (k, v) => { if (preview.getAttribute(k) !== String(v)) preview.setAttribute(k, v); };
   set('rows', rows); set('cols', cols); set('tile', previewTile(cols)); RB.look(preview, s); set('display', previewKind());
   const flapSound = s.soundStyle === 'departure' ? 'departure' : 'on';
-  set('sound', s.sound ? flapSound : 'off');
+  set('sound', s.sound ? flapSound : 'off'); set('soundwhen', s.soundWhen || 'all'); set('level', s.soundLevel || 'normal');
   slot.appendChild(preview);
   if (!C.preview) showCurrent();
 }

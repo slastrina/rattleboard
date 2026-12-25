@@ -25,7 +25,7 @@ Vestaboard is a trademark of Vestaboard, Inc. Rattleboard is not affiliated with
 - **Or flip dots.** Turn the same board into 132 × 48 flip dots that sweep over with a patter, in one colour or many, with a moving clock and animated weather. See [Flip dots](#flip-dots).
 - **Any message size.** By default the board shows each message at the size it was sent at, from 1 × 1 up to 12 × 40, and the pop-up or widget resizes to fit. Or fix it at Standard (6 × 22), Compact (3 × 15), Large (8 × 30) or a custom size. See [Board sizes](#board-sizes).
 - **Transitions.** Messages can flip in all at once, or in a wave: by column, reverse column, from the edges to the centre, by row, diagonally or at random. See [Transitions](#transitions).
-- **Flap sound.** Optional **Classic** and **Departure board** sounds, synthesized live while the flaps turn. Choose a style under **Settings → Behavior**.
+- **Flap sound.** Optional **Classic** and **Departure board** sounds, synthesized live while the flaps turn. It's off until you choose **Big changes only** (a new message taking over the board, but not a clock's minutes or a score) or **Every change**, **Quiet** or **Normal**, under **Settings → Behavior**.
 - **Three ways to show it.**
   - **Pop-up:** a toast that flips into view in the corner of your choice whenever the message changes, then hides after a countdown. The countdown pauses while your pointer is over the board. Drag it toward another corner and it snaps there.
   - **Pinned widget:** stays on screen wherever you drop it, either on the desktop below your windows or above them. Rattleboard remembers its spot.
@@ -186,7 +186,7 @@ Rattleboard comes with a screen saver. While Rattleboard is running, it shows wh
 
 ## Rattleboard Web (Docker)
 
-Rattleboard Web is a Rattleboard that runs in a container on a home server, a NAS or a Raspberry Pi, and shows the board in any browser: a wall tablet, a TV's browser, a Home Assistant dashboard. It has the same API as every Rattleboard, so scripts, the phone apps and the desktop's **Send to** all talk to it the same way, and it runs [Sources](#sources-and-plugins) by itself on the server. Click **Flap sound** on the board page to enable the synthesized departure-board sound for that viewer.
+Rattleboard Web is a Rattleboard that runs in a container on a home server, a NAS or a Raspberry Pi, and shows the board in any browser: a wall tablet, a TV's browser, a Home Assistant dashboard. It has the same API as every Rattleboard, so scripts, the phone apps and the desktop's **Send to** all talk to it the same way, and it runs [Sources](#sources-and-plugins) by itself on the server. Click **Flap sound** on the board page to go from off to big changes only to every change, for that viewer.
 
 ```sh
 docker run -d --name rattleboard --restart unless-stopped \
@@ -368,7 +368,8 @@ On Raspberry Pi OS releases where the command is `chromium`, use that instead. T
 **Settings → Display → Board** changes the board from split flaps to **flip dots**: small discs, dark on one side and coloured on the other, like the signs on old buses. Every character is a 6 × 8 cell of dots, so a Standard board is 132 × 48. Everything works as it does on flaps: messages, transitions, sequences, sources, plugins, agents, the API and [Rattleboard Web](#rattleboard-web-docker). The [screen saver](#screen-saver-macos-and-windows) uses the same look.
 
 - **Colour:** yellow, white, green, orange, red or blue on black. The colour tiles become textures, so they can still be told apart. **Many colours** shows colour tiles and pictures in their own colours, with letters in the colour you picked.
-- **Sound:** a dry patter as the dots turn over.
+- **Sound:** a dry patter as the dots turn over, with the same choices as flaps. A moving picture is silent.
+- **See it first:** choosing **Split flaps** or **Flip dots** in Settings plays a short demo on the board.
 - **Movement:** the clock's **Analog** and **Orbit** styles run every second, the weather has a moving sky, and community plugins marked **Flip dots** (Snake, Game of Life, Tiny aquarium and others) draw pictures and animations of up to 15 frames a second. On flaps, the same plugins show their usual cards.
 - **Other boards:** any message can still go to any board. Pictures go only to Rattleboards that take them; a Vestaboard, or an older Rattleboard, gets the characters that come with every picture. Following a flip-dot Rattleboard from another one brings its pictures too.
 
@@ -661,9 +662,33 @@ In `text`, a line break starts a new row. A typed `\n` (a backslash and n, which
 
 `priority` is `normal` (the default) or `alert`: an alert gets through a [Focus or Do Not Disturb](#focus-and-do-not-disturb) that holds pop-ups (if the user lets alerts through). It applies on this computer's board; saved boards get the message alone.
 | `send_layout` | `{characters, board?}`: an exact grid of character codes 0–71, up to 12 × 40. |
-| `list_boards` | This board, your saved boards and groups, with their kinds and sizes. |
+| `draw` | `{text, shapes, duration?, loop?, fps?, seconds?, preview_only?, size?, link?, priority?, board?}`: a picture or animation on [flip dots](#flip-dots) (0.14.0). See [Pictures and animations from agents](#pictures-and-animations-from-agents). |
+| `list_boards` | This board, your saved boards and groups, with their kinds and sizes, and which have flip dots. |
 | `play_sequence` | `{frames: [{text or characters, hold}], loop?}`: 1–100 frames, as in `POST /rattleboard/sequence`. |
 | `get_board` | What the board shows now, as text and as codes. |
+
+#### Pictures and animations from agents
+
+With `draw`, an agent describes a picture as a list of shapes and Rattleboard draws it on the dots, so Claude, ChatGPT's Codex, Gemini or any other model can show a chart, a score, an icon or a short animation without working out thousands of dots:
+
+```json
+{
+  "text": "Tests passed",
+  "seconds": 20,
+  "duration": 2,
+  "loop": false,
+  "shapes": [
+    { "type": "text", "text": "412 OK", "scale": 3, "y": 8, "color": "green" },
+    { "type": "rect", "x": 6, "y": 38, "w": [0, 120], "h": 4 }
+  ]
+}
+```
+
+- **Shapes:** `text`, `rect`, `line`, `circle` and `pixels` (a picture as strings, one character a dot), up to 100, later ones on top. (0,0) is the top left; text and pixels without `x` or `y` are centred.
+- **Movement:** any position or size can be a list of numbers to move through over `duration` (up to 60 seconds). `ease` is linear, smooth or step, `from` and `until` say when a shape shows, and `frames` flips through pictures.
+- **It sees what it drew.** The answer includes a picture (four moments of an animation), so the model can fix its own mistakes, and `preview_only` shows it to the model alone.
+- **Every board gets something.** `text` is what a board of split flaps, and the history, show. A saved board gets a picture drawn at its own size.
+- `seconds` takes it down again, like `show_status`.
 
 What agents send to this board goes in **Message History** once, labelled with the agent app: "Claude Code via MCP" (from the name the app gives when it connects over `--mcp`; "Agent via MCP" when it doesn't say, as over `POST /mcp`), "Claude Code via hook" for `--notify`, and "Sequence · …" for each frame of `play_sequence`. In 0.6.1 and earlier, `show_status` was a two-frame sequence: the message it covered came back as a new message labelled "Sequence", popping the board up as if it had been sent again, and holding the Sources rotation for another 30 minutes.
 
@@ -1022,6 +1047,7 @@ The UI is plain HTML, CSS and JavaScript in `src/`, with no bundler. The desktop
 
 | Path | What it is |
 | --- | --- |
+| `src/demo.js` | The demo played when you choose a kind of board in Settings |
 | `src/shared/split-flap.js` | The `<split-flap-board>` web component: flap animation and sound |
 | `src/board.*` | The floating board window |
 | `src/tray.*` | The menu-bar / tray popover |

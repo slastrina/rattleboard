@@ -126,7 +126,7 @@ const CODES: &str = "Character codes: 0 blank, 1-26 A-Z, 27-35 the digits 1-9, 3
 37 ! 38 @ 39 # 40 $ 41 ( 42 ) 44 - 46 + 47 & 48 = 49 ; 50 : 52 ' 53 \" 54 % 55 , 56 . 59 / 60 ? 62 °, \
 63-70 solid colour chips (63 red, 64 orange, 65 yellow, 66 green, 67 blue, 68 violet, 69 white, 70 black), 71 a filled tile.";
 
-const TEXT_RULES: &str = "The board is a split-flap display, 6 rows x 22 characters unless it says otherwise \
+const TEXT_RULES: &str = "The board is a split-flap or flip-dot display, 6 rows x 22 characters unless it says otherwise \
 (list_boards shows each board's size). Text is upper-cased, word-wrapped and centred; a real line break (a newline character in the string) starts a new row. \
 Don't write /n for one: / is a character on the board, so it shows. Anything past the last row is cut off, so keep it short: ideally 1-4 lines of up to 22 characters. \
 Only A-Z, 0-9, space and ! @ # $ ( ) - + & = ; : ' \" % , . / ? ° can be shown; anything else (emoji, accents, \
@@ -180,7 +180,7 @@ pub fn tools() -> Value {
         {
             "name": "send_message",
             "title": "Send a message to the board",
-            "description": format!("Puts a short message on the user's Rattleboard split-flap board, once, where it stays until something else replaces it (it's never repeated or shown again later). Use it to tell the user something worth a glance from across the room: a long task finished, it failed, or you need their input. Don't send routine progress; for a temporary status that should go away by itself, use show_status. {TEXT_RULES}"),
+            "description": format!("Puts a short message on the user's Rattleboard board, once, where it stays until something else replaces it (it's never repeated or shown again later). Use it to tell the user something worth a glance from across the room: a long task finished, it failed, or you need their input. Don't send routine progress; for a temporary status that should go away by itself, use show_status. {TEXT_RULES}"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -236,9 +236,33 @@ pub fn tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
         },
         {
+            "name": "draw",
+            "title": "Draw a picture or animation",
+            "description": "Draws a picture or an animation on a board of flip dots: big text, icons, charts, gauges, progress bars, sprites. The board is a grid of dots, 132 wide x 48 high on a standard 6x22 board (6x8 dots a character; list_boards shows which boards have dots and their size); (0,0) is the top left. Describe it as shapes drawn in order. To animate, give a number a list of values to move through, e.g. x: [0, 100, 0], over `duration` seconds: a loop is smooth when it ends where it started. Make it bold and simple, to be read from across the room: scale 2 or 3 for the main words, one clear picture, plenty of space. Good for a finished build, a failure, a score, a chart of results or a small celebration. A board of split flaps can't show pictures and shows `text` instead. The answer has a picture of what was drawn (four moments of an animation, across then down): look at it, and fix anything cut off or overlapping. preview_only draws it without showing it to the user. Example, a tick that slides in beside words: {\"text\": \"TESTS PASSED\", \"seconds\": 20, \"duration\": 2, \"loop\": false, \"shapes\": [{\"type\": \"pixels\", \"color\": \"green\", \"scale\": 3, \"x\": [-24, 6], \"y\": 14, \"ease\": \"smooth\", \"rows\": [\"      #\", \"     ##\", \"#   ## \", \"## ##  \", \" ###   \", \"  #    \"]}, {\"type\": \"text\", \"text\": \"TESTS\\nPASSED\", \"scale\": 2, \"x\": 82, \"align\": \"center\", \"from\": 0.6}]}",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "The same news in a few words, for boards of split flaps and the board's history. Always say what the picture says." },
+                    "shapes": crate::draw::shapes_schema(),
+                    "duration": { "type": "number", "minimum": 0, "maximum": crate::draw::MAX_SECONDS, "description": "How many seconds one run of the animation takes, up to 60 (default: 4 if something moves, else a still picture)." },
+                    "loop": { "type": "boolean", "default": true, "description": "Run it over and over (default), or once, holding the last picture." },
+                    "fps": { "type": "number", "minimum": crate::dots::MIN_FPS, "maximum": crate::dots::MAX_FPS, "description": "Pictures a second (default 10). An animation is up to 120 pictures, so one longer than 12 seconds is slower." },
+                    "seconds": { "type": "integer", "minimum": 3, "maximum": 3600, "description": "Show it for this long, then the board goes back to what it showed, as with show_status. Leave it out to keep it up until something replaces it. Only for this computer's board." },
+                    "preview_only": { "type": "boolean", "default": false, "description": "Only return the picture, to check it first; nothing goes on the board." },
+                    "size": { "type": "string", "enum": ["standard", "compact", "large"], "description": "Draw for a board size: standard 132x48 dots, compact 90x24, large 180x64. By default, the size of the board it goes to." },
+                    "link": link_schema(),
+                    "priority": priority_schema(),
+                    "board": { "type": "string", "description": "Which board, as for send_message: \"this\" (the default), a saved board or group from list_boards, or \"all\"." }
+                },
+                "required": ["text", "shapes"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+        },
+        {
             "name": "list_boards",
             "title": "List boards",
-            "description": "Lists the boards a message can go to: this computer's board, the boards the user saved in Rattleboard (other Rattleboards and real split-flap boards) and groups of them, each with its kind and size. Use a name from here as send_message's board.",
+            "description": "Lists the boards a message can go to: this computer's board, the boards the user saved in Rattleboard (other Rattleboards and real split-flap boards) and groups of them, each with its kind and size, and whether it has flip dots (for draw). Use a name from here as send_message's board.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         },
@@ -315,6 +339,12 @@ impl<'a> Call<'a> {
             Some(_) => Err(format!("{k} must be a string")),
         }
     }
+    fn seconds(&self) -> Result<Option<u64>, String> {
+        match self.args.get("seconds") {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_u64().filter(|n| (3..=3600).contains(n)).map(Some).ok_or_else(|| "seconds must be a whole number from 3 to 3600".into()),
+        }
+    }
     fn text(&self) -> Result<&'a str, String> {
         match self.str("text")? {
             Some(t) if !t.trim().is_empty() => Ok(t),
@@ -330,6 +360,16 @@ impl<'a> Call<'a> {
                 .map(|(_, v)| Some(*v))
                 .ok_or_else(|| format!("Unknown color \"{c}\"; use one of red, orange, yellow, green, blue, violet, white, black")),
         }
+    }
+    fn size(&self) -> Result<Option<(usize, usize)>, String> {
+        let Some(s) = self.str("size")? else { return Ok(None) };
+        SIZES.iter().find(|(n, _)| n.eq_ignore_ascii_case(s)).map(|(_, d)| Some(*d)).ok_or_else(|| format!("Unknown size \"{s}\"; use standard, compact or large"))
+    }
+    /// The board it's for, when that isn't this one: the one it names, or the default
+    fn elsewhere(&self, b: &dyn Backend) -> Result<Option<String>, String> {
+        let here = |s: &str| s.eq_ignore_ascii_case("this") || s.eq_ignore_ascii_case("this board");
+        let named = self.str("board")?.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        Ok(named.or_else(|| b.default_target()).filter(|s| !here(s)))
     }
     fn strategy(&self, body: &mut Map<String, Value>) -> Result<(), String> {
         if let Some(s) = self.str("strategy")? {
@@ -394,12 +434,7 @@ async fn send_message(b: &dyn Backend, c: &Call<'_>) -> Result<Value, String> {
     let text = with_chip(c.text()?, c.color()?);
     let mut body = Map::new();
     body.insert("text".into(), json!(text));
-    let hint = match c.str("size")? {
-        None => None,
-        Some(s) => Some(
-            SIZES.iter().find(|(n, _)| n.eq_ignore_ascii_case(s)).map(|(_, d)| *d).ok_or_else(|| format!("Unknown size \"{s}\"; use standard, compact or large"))?,
-        ),
-    };
+    let hint = c.size()?;
     if let Some((r, cl)) = hint {
         body.insert("rows".into(), json!(r));
         body.insert("cols".into(), json!(cl));
@@ -415,10 +450,7 @@ async fn send_message(b: &dyn Backend, c: &Call<'_>) -> Result<Value, String> {
 /// Sends a message body to the board the call names, or the default target, or this board.
 /// A priority goes to this board only: saved boards get the layout alone.
 async fn deliver(b: &dyn Backend, c: &Call<'_>, body: Map<String, Value>, text: Option<&str>, hint: Option<(usize, usize)>, priority: Option<&str>) -> Result<Value, String> {
-    let named = c.str("board")?.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let here = |s: &str| s.eq_ignore_ascii_case("this") || s.eq_ignore_ascii_case("this board");
-    let board = named.or_else(|| b.default_target()).filter(|s| !here(s));
-    let Some(want) = board else {
+    let Some(want) = c.elsewhere(b)? else {
         let size = layout_size(b, hint).await;
         // A notification that stays, so the history says who sent it; it's never re-shown.
         let mut body = body;
@@ -459,13 +491,7 @@ async fn deliver(b: &dyn Backend, c: &Call<'_>, body: Map<String, Value>, text: 
 
 async fn show_status(b: &dyn Backend, c: &Call<'_>) -> Result<Value, String> {
     let text = with_chip(c.text()?, c.color()?);
-    let secs = match c.args.get("seconds") {
-        None | Some(Value::Null) => 15,
-        Some(v) => match v.as_u64() {
-            Some(n) if (3..=3600).contains(&n) => n,
-            _ => return Err("seconds must be a whole number from 3 to 3600".into()),
-        },
-    };
+    let secs = c.seconds()?.unwrap_or(15);
     let link = link_arg(c)?;
     let size = layout_size(b, None).await;
     // A notification: shown once, then the board goes back to what it would otherwise show
@@ -496,13 +522,106 @@ async fn send_layout(b: &dyn Backend, c: &Call<'_>) -> Result<Value, String> {
     Ok(out)
 }
 
+/// The boards a target stands for, from `boards()`: one, a group's members, or all.
+fn members<'a>(list: &'a Value, target: &str) -> Vec<&'a Value> {
+    let all: Vec<&Value> = list.get("boards").and_then(|v| v.as_array()).into_iter().flatten().collect();
+    let group = list.get("groups").and_then(|v| v.as_array()).into_iter().flatten().find(|g| g["target"] == target);
+    all.into_iter()
+        .filter(|e| match group {
+            Some(g) => g["members"].as_array().is_some_and(|m| m.contains(&e["name"])),
+            None => target == "all" || e["target"] == target,
+        })
+        .collect()
+}
+
+/// Who a drawing is for: its size in characters, whether every colour shows, and whether
+/// any of the boards has dots.
+struct Canvas {
+    size: (usize, usize),
+    multi: bool,
+    dots: bool,
+}
+
+async fn canvas(b: &dyn Backend, c: &Call<'_>) -> Result<Canvas, String> {
+    let hint = c.size()?;
+    let Some(want) = c.elsewhere(b)? else {
+        let size = layout_size(b, hint).await;
+        let info = b.info().await?;
+        return Ok(Canvas { size: hint.unwrap_or(size), multi: info["dotMulti"] == true, dots: info["display"] == "dots" });
+    };
+    let list = b.boards().await?.ok_or("This board has no saved boards; leave out board to draw on it")?;
+    let to = members(&list, &resolve(&list, &want)?);
+    let with: Vec<&Value> = to.iter().copied().filter(|e| e["display"] == "dots").collect();
+    let dots = !with.is_empty();
+    // A picture is centred on a bigger board, but one too big for a board isn't shown at all.
+    let of = if dots { with } else { to };
+    let least = |k: &str, def: usize| of.iter().filter_map(|e| e[k].as_u64()).min().map_or(def, |n| n as usize);
+    let size = hint.unwrap_or((least("rows", 6), least("cols", 22)));
+    Ok(Canvas { size, multi: true, dots })
+}
+
+async fn draw(b: &dyn Backend, c: &Call<'_>) -> Result<Value, String> {
+    use crate::draw::{dots_of, preview, Drawing};
+    let text = c.text()?;
+    let d = Drawing::parse(c.args)?;
+    let on = canvas(b, c).await?;
+    let (rows, cols) = on.size;
+    let frames = d.frames(rows, cols);
+    let dots = dots_of(&d, &frames)?;
+    let mut notes = vec![];
+    if frames.iter().all(|f| f.dots().iter().all(|&d| d == 0)) {
+        return Err(format!("Nothing would show: every shape is off, or outside the board's {} x {} dots", dots.width, dots.height));
+    }
+    if let Some(t) = d.cut_off(cols) {
+        notes.push(format!("\"{t}\" is wider than the board and is cut off; use a smaller scale or fewer characters."));
+    }
+    if d.colored() && !on.multi {
+        notes.push("This board's dots are all one colour, so colours look the same.".to_string());
+    }
+    let what = if dots.frames.len() > 1 { format!("{:.1} s animation, {} pictures", d.seconds, dots.frames.len()) } else { "picture".to_string() };
+    let mut out = json!({ "image": preview(&frames, on.multi) });
+    let flag = |k: &str| match c.args.get(k) {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| format!("{k} must be true or false")),
+    };
+    let said = if flag("preview_only")? {
+        "Not sent: only a preview.".to_string()
+    } else {
+        let mut body = Map::new();
+        body.insert("text".into(), json!(text.trim()));
+        // The words are laid out at the picture's size, on a board that follows each message.
+        body.insert("rows".into(), json!(rows));
+        body.insert("cols".into(), json!(cols));
+        body.insert("dots".into(), dots.to_json());
+        if let Some(l) = link_arg(c)? {
+            body.insert("link".into(), json!(l));
+        }
+        let secs = c.seconds()?;
+        if let Some(s) = secs {
+            if c.elsewhere(b)?.is_none() {
+                body.insert("seconds".into(), json!(s));
+            } else {
+                notes.push("seconds only works on this computer's board, so it stays up there.".into());
+            }
+        }
+        if !on.dots {
+            notes.push("That board shows split flaps, so it shows the text instead of the picture. The user can choose flip dots in Rattleboard's Settings, under Display.".into());
+        }
+        let sent = deliver(b, c, body, None, None, priority_arg(c)?).await?;
+        out["structured"] = sent["structured"].clone();
+        sent["text"].as_str().unwrap_or_default().to_string()
+    };
+    out["text"] = json!(format!("{} x {} {what}. {said}{}", dots.width, dots.height, notes.iter().map(|n| format!(" Note: {n}")).collect::<String>()));
+    Ok(out)
+}
+
 async fn list_boards(b: &dyn Backend) -> Result<Value, String> {
     let list = match b.boards().await? {
         Some(l) => l,
         None => {
             let info = b.info().await?;
             let d = info.get("board").cloned().unwrap_or(json!({}));
-            json!({ "boards": [{ "target": "this", "name": "This board", "kind": "this", "rows": d.get("rows"), "cols": d.get("cols"), "adaptive": info.get("adaptive") }], "groups": [] })
+            json!({ "boards": [{ "target": "this", "name": "This board", "kind": "this", "rows": d.get("rows"), "cols": d.get("cols"), "adaptive": info.get("adaptive"), "display": info.get("display") }], "groups": [] })
         }
     };
     let mut lines = vec![];
@@ -512,8 +631,12 @@ async fn list_boards(b: &dyn Backend) -> Result<Value, String> {
             _ => "?".into(),
         };
         let adaptive = if e.get("adaptive").and_then(|v| v.as_bool()).unwrap_or(false) { ", matches each message" } else { "" };
+        let dots = match (e["display"] == "dots", e["rows"].as_u64(), e["cols"].as_u64()) {
+            (true, Some(r), Some(c)) => format!(", flip dots {} x {}", c * crate::dots::CELL_W as u64, r * crate::dots::CELL_H as u64),
+            _ => String::new(),
+        };
         lines.push(format!(
-            "- {} ({}, {size}{adaptive})",
+            "- {} ({}, {size}{dots}{adaptive})",
             e.get("name").and_then(|v| v.as_str()).unwrap_or("?"),
             e.get("kind").and_then(|v| v.as_str()).unwrap_or("?")
         ));
@@ -564,6 +687,7 @@ pub async fn call_tool_as(b: &dyn Backend, name: &str, args: &Map<String, Value>
         "send_message" => send_message(b, &c).await,
         "show_status" => show_status(b, &c).await,
         "send_layout" => send_layout(b, &c).await,
+        "draw" => draw(b, &c).await,
         "list_boards" => list_boards(b).await,
         "play_sequence" => play_sequence(b, &c).await,
         "get_board" => get_board(b).await,
@@ -586,10 +710,10 @@ pub fn negotiate(requested: Option<&str>) -> &'static str {
     requested.and_then(|r| PROTOCOL_VERSIONS.iter().find(|v| **v == r).copied()).unwrap_or(PROTOCOL_VERSIONS[0])
 }
 
-const INSTRUCTIONS: &str = "Rattleboard is a split-flap message board the user glances at from across the room. \
+const INSTRUCTIONS: &str = "Rattleboard is a message board of split flaps or flip dots the user glances at from across the room. \
 Use it sparingly, for things worth interrupting them for: a long task finished, something failed, or you need \
 their input. Keep messages to a few words (6 rows x 22 characters at most). Prefer show_status for temporary \
-states. Don't send more than a few messages per session.";
+states. On flip dots, draw shows pictures and animations; use it when one says it better than words. Don't send more than a few messages per session.";
 
 /// Answers one JSON-RPC message (or a batch) with no connection to remember anything for
 /// (the API server's `/mcp`); None for notifications and responses, which get no answer.
@@ -689,6 +813,9 @@ async fn handle_method(b: &dyn Backend, session: &Session, method: &str, id: Val
             let result = match call_tool_as(b, name, args, &session.source(params)).await {
                 Ok(v) => {
                     let mut r = json!({ "content": [{ "type": "text", "text": v["text"] }], "isError": false });
+                    if let Some(i) = v.get("image") {
+                        r["content"].as_array_mut().unwrap().push(json!({ "type": "image", "data": i, "mimeType": "image/png" }));
+                    }
                     if let Some(s) = v.get("structured").filter(|s| s.is_object()) {
                         r["structuredContent"] = s.clone();
                     }
@@ -901,6 +1028,8 @@ mod tests {
         saved: bool,
         /// Answers 404 to notifications, like a Rattleboard from before them
         old: bool,
+        /// Has flip dots, of one colour
+        dotted: bool,
     }
 
     impl server::Board for Mock {
@@ -912,6 +1041,9 @@ mod tests {
         }
         fn adaptive(&self) -> bool {
             false
+        }
+        fn dots(&self) -> bool {
+            self.dotted
         }
         fn name(&self) -> String {
             "Mock".into()
@@ -943,7 +1075,7 @@ mod tests {
                 json!({
                     "boards": [
                         { "target": "this", "name": "This board", "kind": "this", "rows": 6, "cols": 22, "adaptive": false },
-                        { "target": "b1", "name": "Kitchen TV", "kind": "rattleboard", "rows": 3, "cols": 15, "adaptive": false }
+                        { "target": "b1", "name": "Kitchen TV", "kind": "rattleboard", "rows": 3, "cols": 15, "adaptive": false, "display": "dots" }
                     ],
                     "groups": [{ "target": "group:g1", "name": "Downstairs", "members": ["This board", "Kitchen TV"] }]
                 })
@@ -997,7 +1129,7 @@ mod tests {
         assert_eq!(r, json!({"jsonrpc": "2.0", "id": "p", "result": {}}));
         let r = handle(&b, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})).await.unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["send_message", "show_status", "send_layout", "list_boards", "play_sequence", "get_board"]);
+        assert_eq!(names, ["send_message", "show_status", "send_layout", "draw", "list_boards", "play_sequence", "get_board"]);
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object");
             assert!(t["description"].as_str().unwrap().len() > 40);
@@ -1021,7 +1153,7 @@ mod tests {
         assert_eq!(*m.shown.lock().unwrap(), vestaboard::text_layout("Stateless", 6, 22));
         let r = handle(&b, json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {"_meta": meta}})).await.unwrap();
         assert_eq!((r["result"]["ttlMs"].as_u64(), r["result"]["cacheScope"].as_str()), (Some(300_000), Some("public")));
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 7);
         let r = handle(&b, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2099-01-01"}}})).await.unwrap();
         assert_eq!(r["error"]["code"], -32022);
         assert_eq!(r["error"]["data"]["requested"], "2099-01-01");
@@ -1123,6 +1255,57 @@ mod tests {
 
     /// A Rattleboard from before notifications still gets a message, or the old sequence.
     #[tokio::test]
+    async fn drawings() {
+        let (m, _h, b) = start_with(Mock { dotted: true, ..Default::default() }).await;
+        let pic = json!({"text": "Build passed", "seconds": 20, "duration": 2, "link": "https://ci.example/9", "shapes": [
+            {"type": "text", "text": "PASSED", "scale": 3, "color": "green"},
+            {"type": "rect", "x": 0, "y": 44, "w": [0, 132], "h": 4}
+        ]});
+        let r = handle(&b, call("draw", pic.clone())).await.unwrap()["result"].clone();
+        assert_eq!(r["isError"], false, "{r}");
+        let said = r["content"][0]["text"].as_str().unwrap();
+        assert!(said.starts_with("132 x 48 2.0 s animation, 20 pictures. Sent to this board.") && said.contains("all one colour"), "{said}");
+        assert_eq!((r["content"][1]["type"].as_str(), r["content"][1]["mimeType"].as_str()), (Some("image"), Some("image/png")));
+        {
+            let n = m.notices.lock().unwrap();
+            assert_eq!((n.len(), n[0].seconds, n[0].link.as_deref()), (1, Some(20), Some("https://ci.example/9")));
+            let d = n[0].layout.dots.as_ref().unwrap();
+            assert_eq!((d.width, d.height, d.frames.len(), d.looping), (132, 48, 20, true));
+            assert!(grid_text(&n[0].layout).join(" ").contains("BUILD PASSED"));
+        }
+        // Only looking, and what's wrong with a drawing
+        let with = |k: &str, v: Value| {
+            let mut p = pic.clone();
+            p[k] = v;
+            call("draw", p)
+        };
+        let r = handle(&b, with("preview_only", json!(true))).await.unwrap()["result"].clone();
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("Not sent"));
+        for (k, v, want) in [
+            ("shapes", json!([{"type": "circle", "x": 900, "y": 5}]), "Nothing would show"),
+            ("shapes", json!([{"type": "blob"}]), "unknown type"),
+            ("seconds", json!(1), "seconds must be"),
+            ("text", json!(""), "text is required"),
+        ] {
+            let r = handle(&b, with(k, v)).await.unwrap()["result"].clone();
+            assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains(want), "{r}");
+        }
+        assert_eq!(m.notices.lock().unwrap().len(), 1);
+        let r = handle(&b, call("list_boards", json!({}))).await.unwrap()["result"].clone();
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("6 x 22, flip dots 132 x 48"), "{r}");
+
+        // Flaps get the words, and the model is told; a saved board gets its own size.
+        let (m, _h, b) = start(true).await;
+        let r = handle(&b, call("draw", pic.clone())).await.unwrap()["result"].clone();
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("shows split flaps"), "{r}");
+        for to in ["Kitchen TV", "Downstairs", "all"] {
+            let r = handle(&b, with("board", json!(to))).await.unwrap()["result"].clone();
+            assert!(r["content"][0]["text"].as_str().unwrap().contains("90 x 24"), "{to}: {r}");
+        }
+        assert_eq!(m.sent.lock().unwrap()[0].1["dots"]["width"], 90);
+    }
+
+    #[tokio::test]
     async fn older_boards() {
         let (m, _h, b) = start_with(Mock { old: true, ..Default::default() }).await;
         *m.shown.lock().unwrap() = vestaboard::text_layout("Before", 6, 22);
@@ -1184,7 +1367,7 @@ mod tests {
         let (m, _h, b) = start(true).await;
         let r = handle(&b, call("list_boards", json!({}))).await.unwrap();
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("Kitchen TV (rattleboard, 3 x 15)") && text.contains("Downstairs (group"), "{text}");
+        assert!(text.contains("Kitchen TV (rattleboard, 3 x 15, flip dots 90 x 24)") && text.contains("Downstairs (group"), "{text}");
         let r = handle(&b, call("send_message", json!({"text": "Dinner", "board": "kitchen tv", "size": "compact"}))).await.unwrap();
         assert_eq!(r["result"]["isError"], false, "{r}");
         let (target, msg) = m.sent.lock().unwrap()[0].clone();

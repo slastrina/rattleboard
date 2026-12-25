@@ -186,6 +186,10 @@ pub trait Board: Send + Sync + 'static {
     fn dots(&self) -> bool {
         false
     }
+    /// Its flip dots show colours, rather than all being the board's own
+    fn dots_multi(&self) -> bool {
+        false
+    }
     fn name(&self) -> String;
     fn current(&self) -> (Grid, Option<String>);
     /// A normal message, with the web address a click on the board opens, if any (already
@@ -506,6 +510,7 @@ async fn info(State(ctx): State<Ctx>, h: HeaderMap) -> Response {
         "board": { "rows": rows, "cols": cols },
         "adaptive": ctx.board.adaptive(),
         "display": if ctx.board.dots() { "dots" } else { "flap" },
+        "dotMulti": ctx.board.dots_multi(),
         "features": features(&ctx),
     }))
     .into_response()
@@ -767,7 +772,7 @@ impl crate::mcp::Backend for Ctx {
             let shown = self.board.current().0;
             let adaptive = self.board.adaptive();
             let (rows, cols) = if adaptive && !shown.is_empty() { vestaboard::dims_of(&shown) } else { self.board.dims() };
-            Ok(json!({ "name": self.board.name(), "board": { "rows": rows, "cols": cols }, "adaptive": adaptive }))
+            Ok(json!({ "name": self.board.name(), "board": { "rows": rows, "cols": cols }, "adaptive": adaptive, "display": if self.board.dots() { "dots" } else { "flap" }, "dotMulti": self.board.dots_multi() }))
         })
     }
     fn current(&self) -> crate::mcp::Fut<'_, Result<Grid, String>> {

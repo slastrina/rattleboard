@@ -9,6 +9,7 @@ pub mod cards;
 pub mod community;
 pub mod dot_faces;
 pub mod dots;
+pub mod draw;
 pub mod mcp;
 pub mod plugins;
 pub mod script;

@@ -45,6 +45,10 @@ pub struct Settings {
     pub sound: bool,
     /// "classic" | "departure"
     pub sound_style: String,
+    /// When the sound plays: "all" (every change) | "big" (only when much of the board changes)
+    pub sound_when: String,
+    /// "normal" | "quiet"
+    pub sound_level: String,
     pub speed: f64,
     pub hide_sec: u32,
     pub pause_on_hover: bool,
@@ -153,6 +157,8 @@ impl Default for Settings {
             scale: 1.0,
             sound: false,
             sound_style: "classic".into(),
+            sound_when: "all".into(),
+            sound_level: "normal".into(),
             speed: 1.0,
             hide_sec: 10,
             pause_on_hover: true,
@@ -243,6 +249,12 @@ impl Settings {
         }
         if self.sound_style != "departure" {
             self.sound_style = "classic".into();
+        }
+        if self.sound_when != "big" {
+            self.sound_when = "all".into();
+        }
+        if self.sound_level != "quiet" {
+            self.sound_level = "normal".into();
         }
         if self.pause_until < -1 {
             self.pause_until = 0;
@@ -411,6 +423,12 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"sound":true}"#).unwrap();
         assert!(old.sound);
         assert_eq!(old.sound_style, "classic");
+        // Whoever had the sound on keeps hearing every change, as loud as before.
+        assert_eq!((old.sound_when.as_str(), old.sound_level.as_str()), ("all", "normal"));
+        let big = old.merge(serde_json::json!({"soundWhen":"big","soundLevel":"quiet"})).unwrap();
+        assert_eq!((big.sound_when.as_str(), big.sound_level.as_str()), ("big", "quiet"));
+        let odd = big.merge(serde_json::json!({"soundWhen":"x","soundLevel":"x"})).unwrap();
+        assert_eq!((odd.sound_when.as_str(), odd.sound_level.as_str()), ("all", "normal"));
 
         let departure = old.merge(serde_json::json!({"soundStyle":"departure"})).unwrap();
         let muted = departure.merge(serde_json::json!({"sound":false})).unwrap();
